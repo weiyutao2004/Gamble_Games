@@ -1,0 +1,319 @@
+/* ============================================================
+   赌场模拟器样式（深色赌场风格）
+   ============================================================ */
+
+:root {
+    --casino-bg: #0f1115;
+    --casino-panel: #171b23;
+    --casino-border: #2a3140;
+    --casino-gold: #d4af37;
+}
+
+body {
+    background: radial-gradient(1200px 600px at 20% -10%, #1c2230 0%, var(--casino-bg) 55%);
+    color: #e8e8ea;
+    min-height: 100vh;
+    font-family: "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+}
+
+/* ---------- 顶栏 ---------- */
+.casino-navbar {
+    background: rgba(9, 11, 16, 0.85);
+    border-bottom: 1px solid var(--casino-border);
+    backdrop-filter: blur(6px);
+    padding: 0.55rem 1rem;
+}
+.casino-navbar .navbar-brand { color: var(--casino-gold); letter-spacing: 1px; }
+
+.stats-bar .stat { text-align: center; line-height: 1.15; }
+.stats-bar .stat-label { display: block; font-size: 0.68rem; color: #8a93a6; }
+.stats-bar .stat-value { font-size: 1.05rem; font-weight: 600; }
+
+/* ---------- 侧边菜单 ---------- */
+.sidebar {
+    border-right: 1px solid var(--casino-border);
+    min-height: calc(100vh - 58px);
+    background: rgba(13, 16, 22, 0.55);
+    padding-bottom: 1rem;
+}
+.sidebar .menu-item {
+    display: block;
+    padding: 0.55rem 0.9rem;
+    border-radius: 0.5rem;
+    color: #cfd5e0;
+    text-decoration: none;
+    border: 1px solid transparent;
+    cursor: pointer;
+    transition: all 0.15s;
+}
+.sidebar .menu-item:hover { background: #222a39; }
+.sidebar .menu-item.active {
+    background: linear-gradient(90deg, #2b3a52, #1d2634);
+    border-color: var(--casino-gold);
+    color: var(--casino-gold);
+    font-weight: 600;
+}
+.sidebar-footer { font-size: 0.75rem; opacity: 0.6; }
+
+/* ---------- 主区与欢迎页 ---------- */
+.main-area { padding: 1.5rem 2rem; }
+.welcome-card {
+    max-width: 720px;
+    margin: 4rem auto;
+    text-align: center;
+    background: var(--casino-panel);
+    border: 1px solid var(--casino-border);
+    border-radius: 1rem;
+    padding: 2.5rem;
+}
+.welcome-card ul { text-align: left; display: inline-block; margin-top: 1rem; }
+
+/* ---------- 游戏面板 ---------- */
+.game-panel {
+    background: var(--casino-panel);
+    border: 1px solid var(--casino-border);
+    border-radius: 1rem;
+    padding: 1.5rem;
+    margin-top: 0.5rem;
+    animation: fadeIn 0.25s ease;
+}
+@keyframes fadeIn {
+    from { opacity: 0; transform: translateY(6px); }
+    to   { opacity: 1; transform: none; }
+}
+
+.game-title { color: var(--casino-gold); margin-bottom: 0.2rem; }
+.game-desc { color: #98a2b6; font-size: 0.9rem; }
+.payout-list { color: #98a2b6; font-size: 0.85rem; }
+
+/* ---------- 下注输入 ---------- */
+.bet-row { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; }
+.bet-row input[type="number"] {
+    width: 140px;
+    background: #0d1117;
+    border: 1px solid var(--casino-border);
+    color: #fff;
+    border-radius: 0.5rem;
+    padding: 0.4rem 0.6rem;
+}
+/* ---------- 选项与筹码按钮 ---------- */
+.chip-grid { display: flex; flex-wrap: wrap; gap: 0.5rem; margin: 0.75rem 0; }
+.chip {
+    border: 1px solid var(--casino-border);
+    background: #141a24;
+    color: #dfe4ee;
+    border-radius: 999px;
+    padding: 0.45rem 1.1rem;
+    cursor: pointer;
+    user-select: none;
+    transition: all 0.15s;
+}
+.chip:hover { border-color: var(--casino-gold); color: var(--casino-gold); }
+.chip.selected { background: var(--casino-gold); color: #111; font-weight: 700; border-color: var(--casino-gold); }
+.chip.chip-red { border-left: 4px solid #e04545; }
+.chip.chip-black { border-left: 4px solid #333b4a; }
+
+.bet-warn { color: #e04545; font-size: 0.85rem; }
+
+/* ---------- 结算结果横幅 ---------- */
+.result-banner {
+    margin-top: 1rem;
+    border-radius: 0.75rem;
+    padding: 0.85rem 1.1rem;
+    border: 1px solid;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 1rem;
+    flex-wrap: wrap;
+}
+.result-banner.win  { background: rgba(29, 123, 69, 0.18); border-color: #2f9e5f; color: #7ce3a5; }
+.result-banner.lose { background: rgba(180, 60, 60, 0.15); border-color: #b34b4b; color: #ff9d9d; }
+.result-banner.push { background: rgba(120, 130, 150, 0.14); border-color: #6d7689; color: #cfd5e0; }
+.result-banner .msg { font-weight: 600; }
+
+/* ---------- 牌面渲染 ---------- */
+.hand-label { font-size: 0.8rem; color: #8a93a6; margin-bottom: 0.3rem; }
+.cards { display: flex; gap: 0.4rem; margin-bottom: 0.9rem; flex-wrap: wrap; }
+.p-card {
+    width: 46px; height: 64px;
+    background: #f6f2e6; color: #17181c;
+    border-radius: 6px;
+    display: inline-flex; align-items: center; justify-content: center;
+    font-weight: 700; font-size: 1.15rem;
+    box-shadow: 0 3px 6px rgba(0, 0, 0, 0.4);
+}
+.p-card.red { color: #d7263d; }
+.p-card.hidden {
+    background: repeating-linear-gradient(45deg, #2a4a8f, #2a4a8f 6px, #1d3a73 6px, #1d3a73 12px);
+    color: transparent;
+}
+
+/* ---------- 骰子 ---------- */
+.dice-row { display: flex; gap: 0.75rem; margin: 0.9rem 0; }
+.die {
+    width: 52px; height: 52px;
+    font-size: 1.7rem; line-height: 52px; text-align: center;
+    background: #fff; color: #111;
+    border-radius: 12px;
+    box-shadow: 0 4px 8px rgba(0, 0, 0, 0.45);
+    animation: shake 0.5s ease;
+}
+@keyframes shake {
+    0% { transform: translateX(0); }
+    25% { transform: translateX(-6px) rotate(-8deg); }
+    50% { transform: translateX(6px) rotate(8deg); }
+    75% { transform: translateX(-3px); }
+    100% { transform: none; }
+}
+
+/* ---------- 轮盘开奖球 ---------- */
+.roulette-ball {
+    width: 72px; height: 72px;
+    border-radius: 50%;
+    display: inline-flex; align-items: center; justify-content: center;
+    font-size: 1.8rem; font-weight: 800; color: #fff;
+    box-shadow: 0 0 0 5px rgba(255, 255, 255, 0.12), 0 6px 14px rgba(0, 0, 0, 0.5);
+    background: radial-gradient(circle at 30% 25%, #fff8 0 8%, transparent 30%), #1f2937;
+}
+.roulette-ball.red { background: radial-gradient(circle at 30% 22%, #ff8787 0 12%, transparent 32%), #c22c35; }
+.roulette-ball.black { background: radial-gradient(circle at 30% 22%, #5b6574 0 12%, transparent 30%), #1b2027; }
+.roulette-ball.green { background: radial-gradient(circle at 30% 22%, #6fe08f 0 12%, transparent 30%), #18854a; }
+
+/* ---------- 老虎机 ---------- */
+.slot-frame {
+    display: grid;
+    grid-template-columns: repeat(3, 74px);
+    gap: 8px;
+    padding: 12px;
+    background: linear-gradient(180deg, #3a2b1e, #241a10);
+    border-radius: 12px;
+    border: 2px solid var(--casino-gold);
+    width: max-content;
+    margin: 0.9rem 0;
+}
+.slot-cell {
+    width: 74px; height: 74px;
+    background: #101318;
+    border: 1px solid #333a48;
+    border-radius: 8px;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 2.1rem;
+}
+.slot-wins { color: #f2c94c; font-size: 0.9rem; }
+
+/* ---------- 黑杰克 ---------- */
+.bj-controls { display: flex; gap: 0.5rem; margin-top: 0.4rem; flex-wrap: wrap; }
+.bj-events { font-size: 0.82rem; color: #8a93a6; margin-top: 0.5rem; }
+
+/* ---------- 加载遮罩 ---------- */
+.spin-overlay { position: relative; }
+.spin-overlay .spinner {
+    position: absolute; inset: 0;
+    display: flex; align-items: center; justify-content: center;
+    background: rgba(10, 12, 16, 0.6);
+    border-radius: 0.75rem;
+    z-index: 5;
+}
+
+/* ---------- Bootstrap toast 微调 ---------- */
+.toast { background: #1d2430; color: #fff; }
+/* ---------- 全局 JS 错误提示条 ---------- */
+.fatal-bar {
+    position: fixed;
+    top: 0; left: 0; right: 0;
+    z-index: 2000;
+    background: #b8484f;
+    color: #fff;
+    padding: 0.6rem 1rem;
+    font-size: 0.9rem;
+    text-align: center;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.5);
+}
+.fatal-bar code { background: rgba(0, 0, 0, 0.35); padding: 1px 6px; border-radius: 4px; }
+/* ============================================================
+   过程化动画样式（v3）
+   ============================================================ */
+
+/* 发牌进场：从下方滑入 + 淡出 */
+.p-card.deal-in { animation: dealIn 0.45s ease; }
+@keyframes dealIn {
+    from { opacity: 0; transform: translateY(-26px) scale(0.7) rotate(-8deg); }
+    to   { opacity: 1; transform: none; }
+}
+
+/* 翻牌效果 */
+.p-card.flip-in { animation: flipIn 0.5s ease; }
+@keyframes flipIn {
+    from { transform: rotateY(70deg); opacity: 0.3; }
+    to   { transform: none; opacity: 1; }
+}
+
+.cards.min-height { min-height: 66px; padding: 2px 0; }
+
+/* 过程动画区 */
+.process-area { min-height: 130px; }
+
+/* 骰盅晃动 */
+.dice-cup-zone { min-height: 78px; display: flex; align-items: center; }
+.dice-cup {
+    font-size: 3rem;
+    width: 76px; height: 76px;
+    display: inline-flex; align-items: center; justify-content: center;
+    background: #2b3140; border-radius: 12px;
+}
+.dice-cup.shake { animation: shake 0.4s infinite; }
+
+/* 骰子占位与翻出 */
+.die-placeholder {
+    background: #1a2230; color: #5b6574;
+    box-shadow: inset 0 0 0 2px #333a48;
+}
+.die.roll-in { animation: rollIn 0.5s ease; }
+@keyframes rollIn {
+    from { transform: rotate(180deg) scale(0.2); opacity: 0; }
+    to   { transform: none; opacity: 1; }
+}
+
+/* 老虎机列（竖向） */
+.slot-frame { display: flex; gap: 8px; padding: 12px; background: linear-gradient(180deg,#3a2b1e,#241a10); border:2px solid var(--casino-gold); border-radius: 12px; width: max-content; }
+.slot-col { display: flex; flex-direction: column; gap: 8px; }
+.slot-col .slot-cell { width: 74px; height: 74px; display:flex; align-items:center; justify-content:center; font-size:2.1rem; background:#101318; border:1px solid #333a48; border-radius:8px; }
+.slot-col .slot-cell.reeling { animation: reeling 0.12s linear infinite alternate; }
+.slot-col .slot-cell.reel-stop { animation: reelStop 0.4s ease; }
+@keyframes reeling { from { transform: translateY(4px); } to { transform: translateY(-4px); } }
+@keyframes reelStop { from { transform: translateY(-50%); opacity: 0.2; } to { transform: none; opacity: 1; } }
+
+/* 轮盘：旋转圆盘 + 箭头 */
+.roulette-arena { position: relative; min-height: 200px; display: flex; align-items: center; justify-content: center; }
+.roulette-disc {
+    position: relative;
+    width: 200px; height: 200px;
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    grid-auto-rows: 1fr;
+    border-radius: 50%;
+    overflow: hidden;
+    border: 4px solid var(--casino-gold);
+    box-shadow: 0 6px 18px rgba(0,0,0,0.5);
+}
+.roulette-disc.spinning { animation: rouletteSpin 1.4s cubic-bezier(0.15, 0.8, 0.2, 1) forwards; }
+@keyframes rouletteSpin {
+    from { transform: rotate(0deg); }
+    to   { transform: rotate(540deg); }
+}
+.roulette-disc span { display: flex; align-items: center; justify-content: center; font-size: 0.8rem; color: #fff; font-weight: 700; border-right: 1px solid #0003; border-bottom: 1px solid #0003; }
+.roulette-disc .rp-red   { background: #c22c35; }
+.roulette-disc .rp-green { background: #18854a; }
+.roulette-disc .rp-dark  { background: #1b2027; }
+.roulette-arrow { color: #ffd34d; font-size: 1.4rem; margin-top: 8px; }
+
+.roulette-ball-final { display: flex; align-items: center; font-size: 1.1rem; }
+.roulette-ball { width: 72px; height: 72px; border-radius: 50%; display:inline-flex; align-items:center; justify-content:center; font-size:1.8rem; font-weight:800; color:#fff; box-shadow:0 0 0 5px rgba(255,255,255,0.12); }
+.roulette-ball.red   { background: radial-gradient(circle at 30% 22%,#ff8787 0 12%,transparent 32%),#c22c35; }
+.roulette-ball.green { background: radial-gradient(circle at 30% 22%,#6fe08f 0 12%,transparent 30%),#18854a; }
+.roulette-ball.black { background: radial-gradient(circle at 30% 22%,#5b6574 0 12%,transparent 30%),#1b2027; }
+
+/* 结果小字行 */
+.mini-row { padding: 0.15rem 0; font-weight: 600; }
+.result-banner { margin-top: 0.6rem; }

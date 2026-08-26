@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="zh-CN" data-bs-theme="dark">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>🎰 赌场游戏模拟器（纯学习娱乐）</title>
+    <link href="{{ url_for('static', filename='vendor/bootstrap/css/bootstrap.min.css') }}" rel="stylesheet">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}?v=2">
+</head>
+<body>
+
+<!-- 顶部状态栏 -->
+<nav class="navbar navbar-expand-lg casino-navbar">
+    <div class="container-fluid">
+        <span class="navbar-brand fw-bold">🎰 赌场模拟器 <small class="text-secondary">(仅学习娱乐，无真实金钱)</small></span>
+
+        <div class="d-flex align-items-center gap-4 stats-bar" id="stats-bar">
+            <div class="stat">
+                <span class="stat-label">积分</span>
+                <span class="stat-value text-warning" id="stat-credits">--</span>
+            </div>
+            <div class="stat">
+                <span class="stat-label">总局数</span>
+                <span class="stat-value" id="stat-played">0</span>
+            </div>
+            <div class="stat">
+                <span class="stat-label">胜率</span>
+                <span class="stat-value" id="stat-winrate">--</span>
+            </div>
+            <div class="stat">
+                <span class="stat-label">净收益</span>
+                <span class="stat-value" id="stat-net">0</span>
+            </div>
+            <button class="btn btn-sm btn-outline-warning" id="btn-loan" title="虚拟借贷（仅学习娱乐）">🏦 借贷</button>
+            <button class="btn btn-sm btn-outline-danger" id="btn-reset" title="重置玩家积分与统计">重置</button>
+            <span id="bankrupt-badge" class="badge text-bg-danger" style="display:none" title="资不抵债，无法下注">⚠️ 已破产</span>
+        </div>
+    </div>
+</nav>
+
+<div class="container-fluid">
+    <div class="row">
+
+        <!-- 左侧游戏菜单 -->
+        <aside class="col-lg-2 col-md-3 sidebar">
+            <nav class="nav flex-column gap-1 mt-3" id="game-menu">
+                <p class="text-secondary small mb-1 px-2">选择游戏</p>
+            </nav>
+            <footer class="sidebar-footer small text-secondary mx-2 mt-4">
+                支持自定义路由扩展；<br>数据保存在 data/player_state.json
+            </footer>
+        </aside>
+
+        <!-- 主内容区 -->
+        <main class="col-lg-10 col-md-9 main-area">
+            <div id="welcome" class="welcome-card">
+                <h4>👋 欢迎光临</h4>
+                <p class="text-secondary">从左侧菜单选择一个游戏开始吧。所有玩法均为虚拟积分，纯属学习娱乐。</p>
+                <ul class="text-secondary small">
+                    <li>百家乐：庄/闲/和，和盘 8:1</li>
+                    <li>骰宝：大/小/单/双/全围/点数</li>
+                    <li>二十一点：要牌/停牌/双倍（唯一的多步对局）</li>
+                    <li>轮盘：单号 / 红黑 / 区间</li>
+                    <li>扑克：梭哈比牌型</li>
+                    <li>老虎机：3×3 五条线</li>
+                </ul>
+            </div>
+            <div id="game-container"></div>
+        </main>
+    </div>
+</div>
+
+<div class="toast-container position-fixed top-0 end-0 p-3" id="toast-area"></div>
+<!-- 全局错误提示条：任何 JS 错误都会显示在这里，方便排查"点不动"等问题 -->
+<div id="fatal-bar" style="display:none" class="fatal-bar"></div>
+
+<!-- 借贷面板（Bootstrap Modal） -->
+<div class="modal fade" id="loan-modal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title">🏦 虚拟借贷（仅学习娱乐）</h5>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="关闭"></button>
+            </div>
+            <div class="modal-body">
+                <div id="loan-status" class="mb-3"></div>
+                <div class="row g-2">
+                    <div class="col-6">
+                        <label class="form-label small text-secondary" for="loan-amount">借款金额（积分）</label>
+                        <input type="number" class="form-control" id="loan-amount" value="500" min="10" step="10">
+                    </div>
+                    <div class="col-6">
+                        <label class="form-label small text-secondary" for="loan-days">期限（天）</label>
+                        <input type="number" class="form-control" id="loan-days" value="7" min="1">
+                    </div>
+                </div>
+                <div class="mt-2">
+                    <label class="form-label small text-secondary" for="loan-repay-amount">还款金额（分）</label>
+                    <input type="number" class="form-control" id="loan-repay-amount" value="" min="1" placeholder="留空则全额偿还">
+                </div>
+                <div class="small text-secondary mt-2">贷款额度为当前总积分的 50%（多笔累计）；年化利率 18%。资产−负债为负即破产，破产后不能下注。</div>
+            </div>
+            <div class="modal-footer">
+                <button class="btn btn-outline-danger btn-sm" id="btn-loan-default">触发违约</button>
+                <button class="btn btn-outline-success" id="btn-loan-repay">偿还借款</button>
+                <button class="btn btn-warning" id="btn-loan-apply">申请借款</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script src="{{ url_for('static', filename='vendor/bootstrap/js/bootstrap.bundle.min.js') }}"></script>
+<script src="{{ url_for('static', filename='js/animation.js') }}?v=1"></script>
+<script src="{{ url_for('static', filename='js/main.js') }}?v=3"></script>
+<script src="{{ url_for('static', filename='js/games.js') }}?v=3"></script>
+<script src="{{ url_for('static', filename='js/charts.js') }}?v=1"></script>
+<script src="{{ url_for('static', filename='js/research.js') }}?v=1"></script>
+</body>
+</html>
