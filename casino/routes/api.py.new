@@ -1,0 +1,202 @@
+﻿"""REST API è“å›¾ã€‚
+
+æŽ¥å£ä¸€è§ˆï¼š
+    GET  /api/games                  -> æ¸¸æˆèœå•ï¼ˆå«èµ”çŽ‡è¯´æ˜Žï¼Œä¾›å‰ç«¯åŠ¨æ€æ¸²æŸ“ï¼‰
+    POST /api/games/<gid>/play       -> ä¸€æ¬¡æ€§æ¸¸æˆï¼šä¸‹æ³¨ + å³æ—¶ç»“ç®—
+                                         å¤šæ­¥æ¸¸æˆï¼šå‘ç‰Œï¼ˆå¼€å§‹æœ¬å±€ï¼‰
+    POST /api/games/<gid>/action     -> å¤šæ­¥æ¸¸æˆåŠ¨ä½œï¼šhit / stand / double
+    POST /api/games/<gid>/reset      -> æ”¾å¼ƒå¤šæ­¥å¯¹å±€ï¼Œé€€è¿˜æŠ¼æ³¨
+    GET  /api/stats                  -> çŽ©å®¶ç§¯åˆ†ä¸Žç»Ÿè®¡
+    POST /api/reset                  -> é‡ç½®çŽ©å®¶ä¸Žå…¨éƒ¨å¯¹å±€
+
+èµ„é‡‘æµçº¦å®šï¼ˆæ‰€æœ‰æ¸¸æˆç»Ÿä¸€ï¼‰ï¼š
+1. è¯·æ±‚åˆ°è¾¾æ—¶å…ˆä»ŽçŽ©å®¶ä½™é¢æ‰£é™¤ä¸‹æ³¨é¢ï¼›
+2. ä¸€æ¬¡æ€§æ¸¸æˆ / å¤šæ­¥æ¸¸æˆç»“ç®—æ—¶ï¼ŒæŠŠ amountï¼ˆå«æœ¬é‡‘ä¸Žæ´¾å½©ï¼‰åŠ å›žä½™é¢ï¼›
+3. å¤šæ­¥æ¸¸æˆï¼ˆé»‘æ°å…‹ï¼‰ä¸­ï¼Œé¢å¤–åŒå€ä¸‹æ³¨åœ¨åŠ¨ä½œæ‰§è¡Œæ—¶ç”±è·¯ç”±è¡¥æ”¶ï¼›
+4. æ‰€æœ‰è¿”å›žä½“é‡Œçš„ bet/amount/net å‡ä¸ºæ•´æ•°ç§¯åˆ†ã€‚
+"""
+from flask import Blueprint, jsonify, request
+
+from ..games.base import GameError
+from ..store import get_player, reset_player
+from ..lending import apply_loan, repay_loan, default_loan, credit_manager
+
+bp = Blueprint("api", __name__)
+
+
+# ---------------------------------------------------------------------------
+# æ¸¸æˆèœå•
+# ---------------------------------------------------------------------------
+@bp.get("/api/games")
+def games_list():
+    from ..games import get_registry
+    from ..lending import apply_loan, repay_loan, default_loan, credit_manager
+    return jsonify({"ok": True, "games": [game.get_rules() for game in get_registry().values()]})
+
+
+@bp.get("/api/games/<gid>/rules")
+def game_rules(gid):
+    from ..games import get_registry
+    game = get_registry().get(gid)
+    if game is None:
+        return jsonify({"ok": False, "error": "æœªçŸ¥æ¸¸æˆ"}), 404
+    return jsonify({"ok": True, "game": game.get_rules()})
+
+
+# ---------------------------------------------------------------------------
+# ä¸‹æ³¨å¯¹å±€ï¼ˆä¸€æ¬¡æ€§æ¸¸æˆç»“ç®—ï¼›å¤šæ­¥æ¸¸æˆå‘ç‰Œï¼‰
+# ---------------------------------------------------------------------------
+@bp.post("/api/games/<gid>/play")
+def api_play(gid):
+    from ..games import get_registry
+    game = get_registry().get(gid)
+    if game is None:
+        return jsonify({"ok": False, "error": "æœªçŸ¥æ¸¸æˆ"}), 404
+
+    data = request.get_json(silent=True) or {}
+    bet = data.get("bet", 0)
+    options = data.get("options", {}) or {}
+    player = get_player()
+
+    try:
+        bet = int(bet)
+        deducted = False
+        if bet > player.credits:
+            raise GameError("ä½™é¢ä¸è¶³")
+        if not player.deduct(bet):
+            raise GameError("ä½™é¢ä¸è¶³")
+        deducted = True
+
+        if game.multi_step:
+            state = game.begin(bet, options)
+            # é»‘æ°å…‹å¼€å±€ç›´æŽ¥æ‹¿åˆ°å¤©ç„¶ Blackjack æ—¶ begin å³ç»“ç®—
+            if state.get("settled"):
+                _finalize(player, game.id, state)
+        else:
+            # ä¸€æ¬¡æ€§æ¸¸æˆï¼šäº§å‡º"åˆ†æ­¥åŠ¨ç”»åºåˆ— steps" + æœ€ç»ˆç»“æžœ final
+            steps, final = game.build_steps(bet, options)
+            state = dict(final)
+            state["_steps"] = [s.to_dict() for s in steps]
+            state["phase"] = "settled"
+            _finalize(player, game.id, state)
+
+        state = dict(state)
+        state["phase"] = "settled" if state.get("settled", False) else "playing"
+        player.save()
+        # stepsï¼šä¸€æ¬¡æ€§æ¸¸æˆå–è‡ª _stepsï¼›å¤šæ­¥æ¸¸æˆï¼ˆstate["steps"]ï¼‰åœ¨æ‰‹ç‰Œ/ç»“ç®—æ—¶ç”Ÿæˆ
+        steps_out = state.get("_steps", state.get("steps", []))
+        return jsonify({"ok": True, "steps": steps_out, "data": state, "player": player_brief(player)})
+    except (GameError, ValueError, TypeError) as exc:
+        if deducted:                  # ä»…å½“ç¡®å®žæ‰£è¿‡æ¬¾æ—¶æ‰å½’è¿˜
+            player.credit(bet)
+        player.save()
+        return jsonify({"ok": False, "error": str(exc)}), 400
+# ---------------------------------------------------------------------------
+# å¤šæ­¥æ¸¸æˆåŠ¨ä½œï¼ˆé»‘æ°å…‹ hit / stand / doubleï¼‰
+# ---------------------------------------------------------------------------
+@bp.post("/api/games/<gid>/action")
+def api_action(gid):
+    from ..games import get_registry
+    game = get_registry().get(gid)
+    if game is None:
+        return jsonify({"ok": False, "error": "æœªçŸ¥æ¸¸æˆ"}), 404
+    if not getattr(game, "multi_step", False):
+        return jsonify({"ok": False, "error": "è¯¥æ¸¸æˆä¸æ”¯æŒå¤šæ­¥åŠ¨ä½œ"}), 400
+
+    data = request.get_json(silent=True) or {}
+    action = data.get("action", "")
+    options = data.get("options", {}) or {}
+    player = get_player()
+
+    try:
+        # double ä¼šå†æŠ•å…¥ä¸€å€ï¼Œå…ˆæ ¡éªŒä½™é¢å¹¶æš‚æ‰£
+        extra = 0
+        if str(action).lower() == "double":
+            if getattr(game, "session", None) is None:
+                raise GameError("æœ¬å±€å·²ç»“æŸï¼Œè¯·é‡æ–°å‘ç‰Œ")
+            extra = game.session["bet"]
+            if not player.deduct(extra):
+                raise GameError("ç§¯åˆ†ä¸è¶³ï¼Œæ— æ³•åŒå€ä¸‹æ³¨")
+
+        state = game.action(action, options, credits=player.credits)
+        if state.get("settled"):
+            # ç»“ç®—å…¥è´¦ï¼šè¿”è¿˜æœ¬é‡‘ + æ´¾å½©
+            player.credit(state["amount"])
+            _record(player, game.id, state["total_bet"], state["amount"])
+            state["phase"] = "settled"
+        else:
+            state["phase"] = "playing"
+        player.save()
+        return jsonify({"ok": True, "steps": state.get("steps", []), "data": state, "player": player_brief(player)})
+    except GameError as exc:
+        # é€€å›žæœ¬æ¬¡æš‚æ‰£çš„åŒå€é‡‘é¢
+        if extra:
+            player.credit(extra)
+        player.save()
+        return jsonify({"ok": False, "error": str(exc)}), 400
+
+
+# ---------------------------------------------------------------------------
+# å¤šæ­¥æ¸¸æˆï¼šæ”¾å¼ƒå¯¹å±€ï¼Œé€€è¿˜æŠ¼æ³¨
+# ---------------------------------------------------------------------------
+@bp.post("/api/games/<gid>/reset")
+def api_reset(gid):
+    from ..games import get_registry
+    game = get_registry().get(gid)
+    if game is None:
+        return jsonify({"ok": False, "error": "æœªçŸ¥æ¸¸æˆ"}), 404
+    player = get_player()
+    refund = game.reset_session()
+    if refund:
+        player.credit(refund)
+        player.save()
+    return jsonify({"ok": True, "refund": refund, "player": player_brief(player)})
+
+
+# ---------------------------------------------------------------------------
+# çŽ©å®¶ç»Ÿè®¡
+# ---------------------------------------------------------------------------
+@bp.get("/api/stats")
+def api_stats():
+    player = get_player()
+    return jsonify({"ok": True, "player": player.to_dict()})
+
+
+@bp.post("/api/reset")
+def api_reset_all():
+    player = reset_player()
+    # åŒæ—¶å–æ¶ˆæ‰€æœ‰æ¸¸æˆä¸­çš„è¿›è¡Œä¸­å¯¹å±€
+    from ..games import get_registry
+    for game in get_registry().values():
+        game.reset_session()
+    return jsonify({"ok": True, "player": player.to_dict()})
+
+
+# ---------------------------------------------------------------------------
+# å†…éƒ¨å·¥å…·
+# ---------------------------------------------------------------------------
+def _finalize(player, game_id, state: dict):
+    """ç»“ç®—å…¥è´¦ä¸Žç»Ÿè®¡ï¼ˆä¸€æ¬¡æ€§æ¸¸æˆæˆ–é»‘æ°å…‹ begin/action ç»“ç®—æ—¶è°ƒç”¨ï¼‰ã€‚
+
+    state ä¸ºå¯¹å±€ç»“æžœ dictï¼ˆå« amount / total_betï¼‰ã€‚
+    """
+    player.credit(state["amount"])
+    _record(player, game_id, state["total_bet"], state["amount"])
+
+
+def _record(player, game_id, wagered, returned):
+    player.record_result(game_id, wagered, returned)
+
+
+def player_brief(player) -> dict:
+    """é¡¶æ è¦çš„è½»é‡çŽ©å®¶ä¿¡æ¯"""
+    d = player.to_dict()
+    return {
+        "credits": d["credits"],
+        "games_played": d["games_played"],
+        "games_won": d["games_won"],
+        "win_rate": d["win_rate"],
+        "net": d["net"],
+        "total_wagered": d["total_wagered"],
+        "total_returned": d["total_returned"],
+    }
