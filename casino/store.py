@@ -5,11 +5,18 @@
 - 按游戏维度记录各子表的统计
 - JSON 持久化：改动即落盘，重启不丢数据；删除 data/player_state.json 即重置
 
+关于借贷：
+借贷记录（casino.lending.credit_manager）也随本存档一起落盘，
+否则重启服务器就等于自动免除全部欠款。为避免 store <-> lending 循环导入，
+相关 import 都写在函数内部（延迟导入）。
+
 扩展提示：
 - 想换成 SQLite / Redis，只需把 save/load 两个函数替换为数据库读写，
   上层（路由层）不需要任何改动。
 """
 import json
+import os
+import tempfile
 
 from .config import DATA_FILE, INITIAL_CREDITS
 
@@ -23,6 +30,22 @@ def _zero_stats() -> dict:
         "total_wagered": 0,
         "total_returned": 0,
     }
+
+
+def _sanitize_stats(raw) -> dict:
+    """把存档里的统计表补齐成完整结构。
+
+    老版本存档或手工改坏的文件可能缺字段，直接拿来用会在
+    record_result 里 KeyError。这里统一以零值打底再覆盖。
+    """
+    table = _zero_stats()
+    if isinstance(raw, dict):
+        for key in table:
+            value = raw.get(key)
+            if isinstance(value, bool) or not isinstance(value, (int, float)):
+                continue
+            table[key] = int(value)
+    return table
 
 
 class Player:
@@ -67,12 +90,11 @@ class Player:
 
     # ---------------- 汇总与持久化 ----------------
     def to_dict(self) -> dict:
-        played = self.stats["games_played"]
+        """对外展示用的玩家快照（_decorate 已包含 net 与 win_rate）"""
         return {
             "pid": self.pid,
             "credits": self.credits,
             **_decorate(self.stats),
-            "win_rate": round(self.stats["games_won"] / played, 4) if played else 0,
             "by_game": {
                 gid: _decorate(table)
                 for gid, table in self.by_game.items()
@@ -80,8 +102,26 @@ class Player:
         }
 
     def save(self):
+        """落盘：玩家快照 + 借贷记录。
+
+        先写临时文件再原子替换，避免写到一半崩溃把存档写成半截 JSON。
+        """
+        from .lending import credit_manager      # 延迟导入，避免循环依赖
+
+        payload = self.to_dict()
+        payload["loans"] = credit_manager.serialize()
+
         DATA_FILE.parent.mkdir(parents=True, exist_ok=True)
-        DATA_FILE.write_text(json.dumps(self.to_dict(), ensure_ascii=False, indent=2), encoding="utf-8")
+        text = json.dumps(payload, ensure_ascii=False, indent=2)
+        fd, tmp_path = tempfile.mkstemp(dir=str(DATA_FILE.parent), suffix=".tmp")
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                fh.write(text)
+            os.replace(tmp_path, DATA_FILE)
+        except BaseException:
+            if os.path.exists(tmp_path):
+                os.unlink(tmp_path)
+            raise
 
     def reset(self):
         """重置为初始状态"""
@@ -113,20 +153,36 @@ def get_player() -> Player:
 
 
 def _load():
+    from .lending import credit_manager          # 延迟导入，避免循环依赖
+
     try:
         data = json.loads(DATA_FILE.read_text(encoding="utf-8"))
-    except (FileNotFoundError, json.JSONDecodeError):
+    except (FileNotFoundError, json.JSONDecodeError, OSError):
         return None
-    p = Player(credits=data.get("credits", INITIAL_CREDITS))
-    p.stats = {k: data[k] for k in _zero_stats() if k in data}
-    p.by_game = data.get("by_game", {})
+    if not isinstance(data, dict):
+        return None
+
+    credits = data.get("credits", INITIAL_CREDITS)
+    p = Player(credits=credits if isinstance(credits, int) else INITIAL_CREDITS)
+    p.stats = _sanitize_stats(data)
+    by_game = data.get("by_game")
+    p.by_game = {
+        gid: _sanitize_stats(table)
+        for gid, table in (by_game or {}).items()
+    } if isinstance(by_game, dict) else {}
+    # 借贷记录与玩家存档同一份文件，一起还原
+    credit_manager.restore(data.get("loans"))
     return p
 
 
 def reset_player() -> Player:
-    """重置全局玩家并清空存档文件"""
+    """重置全局玩家、清空全部借贷并落盘"""
+    from .lending import credit_manager          # 延迟导入，避免循环依赖
+
     global _player
     p = get_player()
     p.reset()
+    # 必须在 save() 之前清空，否则欠款会被重新写回存档，重启后"复活"
+    credit_manager.loans.clear()
     p.save()
     return p

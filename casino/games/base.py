@@ -94,7 +94,7 @@ class BaseGame(ABC):
     multi_step = False
 
     def __init__(self, seed=None):
-        self.rng = RNG(seed if seed is not None else None)
+        self.rng = RNG(seed)
 
     # ---------------- 元信息 ----------------
     def get_rules(self) -> dict:

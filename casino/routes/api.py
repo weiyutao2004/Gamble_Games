@@ -24,6 +24,30 @@ from ..lending import apply_loan, repay_loan, default_loan, credit_manager
 bp = Blueprint("api", __name__)
 
 
+class _BadArg(Exception):
+    """请求参数非法。统一转成 400 返回，不让它冒泡成 500。"""
+
+
+def _num_arg(name, default, lo=None, hi=None, cast=int, source=None):
+    """读取并校验一个数值参数（query string 或 JSON body 均可）。
+
+    参数缺省时用 default；无法转换或超出 [lo, hi] 时抛 _BadArg。
+    这样前端传 n=abc 只会拿到一句中文错误提示，而不是一个 500 页面。
+    """
+    raw = (request.args.get(name) if source is None else source.get(name))
+    if raw is None or raw == "":
+        return default
+    try:
+        value = cast(raw)
+    except (TypeError, ValueError):
+        raise _BadArg(f"参数 {name} 必须是数字")
+    if lo is not None and value < lo:
+        raise _BadArg(f"参数 {name} 不能小于 {lo}")
+    if hi is not None and value > hi:
+        raise _BadArg(f"参数 {name} 不能大于 {hi}")
+    return value
+
+
 # ---------------------------------------------------------------------------
 # 游戏菜单
 # ---------------------------------------------------------------------------
@@ -60,9 +84,15 @@ def api_play(gid):
     if credit_manager.is_bankrupt("player"):
         return jsonify({"ok": False, "error": "您已资不抵债（破产），请先在【借贷】中偿还部分欠款后再下注"}), 400
 
+    # 必须在 try 之前初始化：若 int(bet) 就抛错，except 里访问 deducted
+    # 会 UnboundLocalError，把一个 400 参数错误变成 500。
+    deducted = False
     try:
-        bet = int(bet)
-        deducted = False
+        try:
+            bet = int(bet)
+        except (TypeError, ValueError):
+            # 不要把 Python 原生的 "invalid literal for int()" 抛给前端
+            raise GameError("下注金额必须是数字")
         if bet > player.credits:
             raise GameError("余额不足")
         if not player.deduct(bet):
@@ -175,9 +205,10 @@ def api_game_state(gid):
 
 @bp.post("/api/reset")
 def api_reset_all():
+    # reset_player 内部会一并清空借贷并落盘（清空必须发生在写盘之前，
+    # 否则欠款会被重新写回存档，重启后"复活"）
     player = reset_player()
-    # 同时清空所有借贷（负债），并取消所有游戏中的进行中对局
-    credit_manager.loans.clear()
+    # 取消所有游戏中进行中的对局（积分已整体重置，无需退款）
     from ..games import get_registry
     for game in get_registry().values():
         game.reset_session()
@@ -199,20 +230,29 @@ def api_stats():
 def api_loan_apply():
     data = request.get_json(silent=True) or {}
     player_name = data.get("player_name", "player")
-    amount = int(data.get("amount", 0))
-    days = int(data.get("days", 7))
-    annual_rate = float(data.get("annual_rate", 0.18))
-    result = apply_loan(player_name, amount, days, annual_rate)
-    return jsonify(result)
+    try:
+        amount = _num_arg("amount", 0, 1, 10_000_000, source=data)
+        days = _num_arg("days", 7, 1, 3650, source=data)
+        annual_rate = _num_arg("annual_rate", 0.18, 0.0, 10.0, cast=float, source=data)
+    except _BadArg as exc:
+        return jsonify({"status": "error", "message": str(exc)}), 400
+    return jsonify(apply_loan(player_name, amount, days, annual_rate))
 
 
 @bp.post("/api/loan/repay")
 def api_loan_repay():
     data = request.get_json(silent=True) or {}
     player_name = data.get("player_name", "player")
-    amount = data.get("amount")          # 可选：部分还款金额；留空/0 表示全额
-    result = repay_loan(player_name, amount=None if amount in (None, "") else float(amount))
-    return jsonify(result)
+    # 可选：部分还款金额；留空/0 表示全额
+    raw = data.get("amount")
+    if raw in (None, "", 0, "0"):
+        amount = None
+    else:
+        try:
+            amount = _num_arg("amount", None, 0.01, 10_000_000, cast=float, source=data)
+        except _BadArg as exc:
+            return jsonify({"status": "error", "message": str(exc)}), 400
+    return jsonify(repay_loan(player_name, amount=amount))
 
 
 @bp.get("/api/loan/status")
@@ -272,48 +312,42 @@ def _finalize(player, game_id, state: dict):
 def api_research(topic):
     from ..research import house_table, gamblers_ruin, simulate, strategy_compare, streaks
 
-    if topic == "house_edge":
-        return jsonify({"ok": True, "data": house_table()})
-    if topic == "gamblers_ruin":
-        try:
-            wealth = int(request.args.get("wealth", 100))
-            goal = int(request.args.get("goal", 200))
-            p = float(request.args.get("p", 0.5))
-        except (TypeError, ValueError):
-            return jsonify({"ok": False, "error": "wealth/goal/p 参数不合法"}), 400
-        return jsonify({"ok": True, "data": gamblers_ruin(wealth, goal, p)})
-    if topic == "simulate":
-        game_id = request.args.get("game", "roulette")
-        n = int(request.args.get("n", 1000))
-        bet = int(request.args.get("bet", 10))
-        seed = request.args.get("seed")
-        # 从 query 读下注选项（不同游戏键不同，前端传对应键即可）
-        options = {}
-        for key in ("kind", "value", "pick"):
-            if request.args.get(key) is not None:
-                options[key] = request.args.get(key)
-        try:
-            if n < 1 or n > 5_000_000:
-                return jsonify({"ok": False, "error": "n 需在 1 ~ 5000000 之间"}), 400
-        except (TypeError, ValueError):
-            return jsonify({"ok": False, "error": "n 不合法"}), 400
-        return jsonify({"ok": True, "data": simulate(game_id, options, n=n, bet=bet, seed=seed)})
-    if topic == "bj_strategy":
-        try:
-            n = int(request.args.get("n", 20000))
+    try:
+        if topic == "house_edge":
+            return jsonify({"ok": True, "data": house_table()})
+
+        if topic == "gamblers_ruin":
+            wealth = _num_arg("wealth", 100, 1, 1_000_000)
+            goal = _num_arg("goal", 200, 2, 1_000_000)
+            p = _num_arg("p", 0.5, 0.01, 0.99, cast=float)
+            if goal <= wealth:
+                raise _BadArg("目标金额必须大于本金")
+            return jsonify({"ok": True, "data": gamblers_ruin(wealth, goal, p)})
+
+        if topic == "simulate":
+            game_id = request.args.get("game", "roulette")
+            n = _num_arg("n", 1000, 1, 5_000_000)
+            bet = _num_arg("bet", 10, 1, 1_000_000)
             seed = request.args.get("seed")
-        except (TypeError, ValueError):
-            return jsonify({"ok": False, "error": "n 不合法"}), 400
-        return jsonify({"ok": True, "data": strategy_compare(n=n, seed=seed)})
-    if topic == "streaks":
-        game_id = request.args.get("game", "roulette")
-        n = int(request.args.get("n", 10000))
-        seed = request.args.get("seed")
-        options = {}
-        for key in ("kind", "value"):
-            if request.args.get(key) is not None:
-                options[key] = request.args.get(key)
-        return jsonify({"ok": True, "data": streaks(game_id, options, n=n, seed=seed)})
+            # 从 query 读下注选项（不同游戏键不同，前端传对应键即可）
+            options = {k: request.args[k] for k in ("kind", "value", "pick") if k in request.args}
+            return jsonify({"ok": True, "data": simulate(game_id, options, n=n, bet=bet, seed=seed)})
+
+        if topic == "bj_strategy":
+            # 每局都要完整模拟一手 21 点，比其他模拟重得多，上限收紧一些
+            n = _num_arg("n", 20000, 1, 200_000)
+            seed = request.args.get("seed")
+            return jsonify({"ok": True, "data": strategy_compare(n=n, seed=seed)})
+
+        if topic == "streaks":
+            game_id = request.args.get("game", "roulette")
+            n = _num_arg("n", 10000, 1, 1_000_000)
+            seed = request.args.get("seed")
+            options = {k: request.args[k] for k in ("kind", "value") if k in request.args}
+            return jsonify({"ok": True, "data": streaks(game_id, options, n=n, seed=seed)})
+    except _BadArg as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 400
+
     return jsonify({"ok": False, "error": "未知研究主题"}), 404
 
 

@@ -54,9 +54,10 @@ http://127.0.0.1:5000
 ```bash
 python -m pip install pytest
 python -m pytest tests -v
-# 前端冒烟（需 Node.js）：
-node tests/frontend_smoke.mjs
 ```
+
+测试覆盖借贷记账（利息累计、还款、重启后欠款保留）、接口参数校验、
+游戏结算自洽与存档健壮性。测试全程使用临时存档，不会动你的 `data/player_state.json`。
 
 ---
 
@@ -131,7 +132,7 @@ Gamble/
 │   │   └── research.js        # ★ 概率研究面板（优势表/蒙特卡洛/赌徒破产等5个标签页）
 │   └── vendor/                # 本地 Bootstrap（离线可用）
 ├── data/                      # 运行时数据（player_state.json，自动生成）
-└── tests/                     # （可选）pytest 单元测试 + 前端冒烟
+└── tests/                     # pytest 单元测试（借贷记账 / 接口校验 / 游戏结算 / 存档）
 ```
 ---
 

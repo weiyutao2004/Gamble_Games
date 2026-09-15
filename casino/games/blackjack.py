@@ -135,8 +135,10 @@ class Blackjack(BaseGame):
         sess = self.session
         if sess is None:
             raise GameError("没有可结算的对局")
-        # 庄家必须把牌打完再比
-        self._dealer_play(sess)
+        # 玩家已爆牌时本局胜负已定，按真实规则庄家不再补牌（也避免动画里
+        # 演一段毫无意义的庄家要牌）；其余情况庄家必须把牌打完再比。
+        if blackjack_value(sess["player_hand"]) <= 21:
+            self._dealer_play(sess)
 
         p_total = blackjack_value(sess["player_hand"])
         d_total = blackjack_value(sess["dealer_hand"])
