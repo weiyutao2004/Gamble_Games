@@ -17,8 +17,14 @@
 import json
 import os
 import tempfile
+import threading
 
 from .config import DATA_FILE, INITIAL_CREDITS
+
+# 写盘串行化。Flask 开发服务器默认就是多线程的（threaded=True），
+# 而 Windows 上的 os.replace 在目标文件被另一个线程占用时会抛
+# PermissionError(WinError 5)，实测 8 线程并发存档 640 次会失败上百次。
+_save_lock = threading.Lock()
 
 
 def _zero_stats() -> dict:
@@ -113,15 +119,16 @@ class Player:
 
         DATA_FILE.parent.mkdir(parents=True, exist_ok=True)
         text = json.dumps(payload, ensure_ascii=False, indent=2)
-        fd, tmp_path = tempfile.mkstemp(dir=str(DATA_FILE.parent), suffix=".tmp")
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8") as fh:
-                fh.write(text)
-            os.replace(tmp_path, DATA_FILE)
-        except BaseException:
-            if os.path.exists(tmp_path):
-                os.unlink(tmp_path)
-            raise
+        with _save_lock:                          # 见文件顶部 _save_lock 的说明
+            fd, tmp_path = tempfile.mkstemp(dir=str(DATA_FILE.parent), suffix=".tmp")
+            try:
+                with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                    fh.write(text)
+                os.replace(tmp_path, DATA_FILE)
+            except BaseException:
+                if os.path.exists(tmp_path):
+                    os.unlink(tmp_path)
+                raise
 
     def reset(self):
         """重置为初始状态"""

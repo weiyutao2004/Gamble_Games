@@ -121,3 +121,29 @@ def test_统计派生字段正确(player):
     assert d["win_rate"] == 0.5
     assert d["net"] == 0
     assert d["by_game"]["roulette"]["games_played"] == 2
+
+
+def test_并发存档不报错(player):
+    """Windows 上 os.replace 遇到被占用的目标文件会抛 PermissionError。
+
+    Flask 开发服务器默认多线程，所以这条不是"生产才需要"的防御。
+    """
+    import threading
+
+    failures = []
+
+    def hammer():
+        for _ in range(40):
+            try:
+                player.save()
+            except Exception as exc:            # noqa: BLE001 - 就是要抓全部
+                failures.append(type(exc).__name__)
+
+    threads = [threading.Thread(target=hammer) for _ in range(6)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+
+    assert failures == [], f"并发存档失败 {len(failures)} 次：{set(failures)}"
+    assert list(store.DATA_FILE.parent.glob("*.tmp")) == []
