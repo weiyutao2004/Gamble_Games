@@ -20,6 +20,7 @@ from flask import Blueprint, jsonify, request
 from ..games.base import GameError
 from ..store import get_player, reset_player
 from ..lending import apply_loan, repay_loan, default_loan, credit_manager
+from ..concurrency import with_state_lock
 
 bp = Blueprint("api", __name__)
 
@@ -70,6 +71,7 @@ def game_rules(gid):
 # 下注对局（一次性游戏结算；多步游戏发牌）
 # ---------------------------------------------------------------------------
 @bp.post("/api/games/<gid>/play")
+@with_state_lock
 def api_play(gid):
     from ..games import get_registry
     game = get_registry().get(gid)
@@ -127,6 +129,7 @@ def api_play(gid):
 # 多步游戏动作（黑杰克 hit / stand / double）
 # ---------------------------------------------------------------------------
 @bp.post("/api/games/<gid>/action")
+@with_state_lock
 def api_action(gid):
     from ..games import get_registry
     game = get_registry().get(gid)
@@ -173,6 +176,7 @@ def api_action(gid):
 # 多步游戏：放弃对局，退还押注
 # ---------------------------------------------------------------------------
 @bp.post("/api/games/<gid>/reset")
+@with_state_lock
 def api_reset(gid):
     from ..games import get_registry
     game = get_registry().get(gid)
@@ -189,6 +193,7 @@ def api_reset(gid):
     return jsonify({"ok": True, "refund": refund, "player": player_brief(player)})
 
 @bp.get("/api/games/<gid>/state")
+@with_state_lock
 def api_game_state(gid):
     """查询进行中对局状态（多步游戏如黑杰克，用于切换游戏后恢复局面）"""
     from ..games import get_registry
@@ -204,6 +209,7 @@ def api_game_state(gid):
 
 
 @bp.post("/api/reset")
+@with_state_lock
 def api_reset_all():
     # reset_player 内部会一并清空借贷并落盘（清空必须发生在写盘之前，
     # 否则欠款会被重新写回存档，重启后"复活"）
@@ -219,6 +225,7 @@ def api_reset_all():
 # 玩家统计
 # ---------------------------------------------------------------------------
 @bp.get("/api/stats")
+@with_state_lock
 def api_stats():
     player = get_player()
     d = player.to_dict()
@@ -227,6 +234,7 @@ def api_stats():
 
 
 @bp.post("/api/loan/apply")
+@with_state_lock
 def api_loan_apply():
     data = request.get_json(silent=True) or {}
     player_name = data.get("player_name", "player")
@@ -240,6 +248,7 @@ def api_loan_apply():
 
 
 @bp.post("/api/loan/repay")
+@with_state_lock
 def api_loan_repay():
     data = request.get_json(silent=True) or {}
     player_name = data.get("player_name", "player")
@@ -256,6 +265,7 @@ def api_loan_repay():
 
 
 @bp.get("/api/loan/status")
+@with_state_lock
 def api_loan_status():
     player_name = request.args.get("player_name", "player")
     loans = credit_manager.get_loans(player_name)
@@ -287,6 +297,7 @@ def api_loan_status():
 
 
 @bp.post("/api/loan/default")
+@with_state_lock
 def api_loan_default():
     data = request.get_json(silent=True) or {}
     player_name = data.get("player_name", "player")

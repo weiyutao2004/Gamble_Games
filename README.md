@@ -57,7 +57,43 @@ python -m pytest tests -v
 ```
 
 测试覆盖借贷记账（利息累计、还款、重启后欠款保留）、接口参数校验、
-游戏结算自洽与存档健壮性。测试全程使用临时存档，不会动你的 `data/player_state.json`。
+游戏结算自洽、存档健壮性与并发安全。测试全程使用临时存档，不会动你的 `data/player_state.json`。
+
+---
+
+## 生产模式 / 让别人也能访问
+
+`python app.py` 跑的是 Flask 自带的**开发服务器**（带 debug 与自动重载），只适合本机开发。
+想长时间挂着跑、或让同一局域网里的人也能打开，用 `serve.py`（waitress）：
+
+```powershell
+# Windows 一键
+.\start-prod.ps1                # 仅本机
+.\start-prod.ps1 -Lan           # 局域网内其他设备可访问
+.\start-prod.ps1 -Port 8080
+```
+
+```bash
+# 跨平台
+python serve.py                        # 仅本机
+python serve.py --host 0.0.0.0         # 局域网可访问
+python serve.py --port 8080 --threads 8
+```
+
+也支持环境变量（命令行参数优先）：`CASINO_HOST` / `CASINO_PORT` / `CASINO_THREADS` / `CASINO_SECRET_KEY`。
+
+> ### ⚠️ 开放访问前必读
+>
+> **本项目是单人模拟器。** 积分、统计、借贷、二十一点牌局全都是进程内的
+> **一份**全局状态。开到局域网后，所有人共用同一个钱包、同一副牌——
+> 甲下注会改变乙看到的余额，不是各玩各的。当联机演示看没问题，别当多人游戏用。
+>
+> 另外：
+> - 仅建议在**可信的局域网**内使用，不要直接暴露到公网（没有任何认证）；
+> - 对外提供服务时请用 `CASINO_SECRET_KEY` 覆盖默认密钥；
+> - Windows 防火墙可能弹窗询问，需要放行别人才能访问；
+> - `serve.py` 强制 `debug=False`——Werkzeug 的调试页面能执行任意代码，
+>   绝不能和 `0.0.0.0` 一起出现。
 
 ---
 
@@ -65,11 +101,11 @@ python -m pytest tests -v
 
 **Q1：启动时提示 `WARNING: This is a development server. Do not use it in a production deployment...`，正常吗？**
 
-正常。这是 Flask 对**开发服务器**的例行提醒，可忽略。若需更“生产级”方式：
+正常。这是 Flask 对**开发服务器**的例行提醒，本机开发可忽略。
+需要“生产级”方式见上面的 [生产模式](#生产模式--让别人也能访问) 一节：
 
 ```bash
-python -m pip install waitress
-waitress-serve --listen=127.0.0.1:5000 app:app
+python serve.py
 ```
 
 **Q2：页面能打开但游戏菜单“点不动” / 无菜单项？**
@@ -93,7 +129,9 @@ waitress-serve --listen=127.0.0.1:5000 app:app
 ```
 Gamble/
 ├── app.py                     # Flask 入口：create_app() / 根路由
-├── start.ps1                  # ★ Windows 一键启动脚本
+├── serve.py                   # ★ 生产模式入口（waitress，可开放到局域网）
+├── start.ps1                  # ★ Windows 一键启动脚本（开发模式）
+├── start-prod.ps1             # ★ Windows 生产模式启动脚本
 ├── requirements.txt           # 运行时依赖(+)开发可选依赖
 ├── README.md
 ├── casino/                    # 后端核心包
@@ -102,6 +140,7 @@ Gamble/
 │   ├── rng.py                 # RNG 包装（可注入种子，便于测试复现）
 │   ├── cards.py               # Card/Deck + 百家乐/21点/梭哈牌型工具
 │   ├── store.py               # Player 单例：积分与统计（JSON 持久化）
+│   ├── concurrency.py         # 全局状态锁（多线程下保护共享状态）
 │   ├── lending.py             # ★ 借贷模拟器 v2：多笔借贷/50%额度/部分还款/破产
 │   ├── research/              # ★ 概率研究模块（解析期望/赌徒破产/蒙特卡洛）
 │   │   ├── __init__.py
@@ -132,7 +171,7 @@ Gamble/
 │   │   └── research.js        # ★ 概率研究面板（优势表/蒙特卡洛/赌徒破产等5个标签页）
 │   └── vendor/                # 本地 Bootstrap（离线可用）
 ├── data/                      # 运行时数据（player_state.json，自动生成）
-└── tests/                     # pytest 单元测试（借贷记账 / 接口校验 / 游戏结算 / 存档）
+└── tests/                     # pytest 单元测试（借贷记账 / 接口校验 / 游戏结算 / 存档 / 并发）
 ```
 ---
 
