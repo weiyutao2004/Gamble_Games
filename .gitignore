@@ -1,0 +1,13 @@
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+env/
+data/player_state.json
+data/loans.json
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+*.new
+*.bak
