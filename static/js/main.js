@@ -1,17 +1,20 @@
 /* ============================================================
-   main.js —— 赌场模拟器前端主控（版本 v2）
+   main.js —— 赌场模拟器前端主控（版本 v3 · 多用户版）
    ------------------------------------------------------------
    职责：
-   1. HTTP 封装（Api.get / Api.post）
-   2. 从 /api/games 动态生成侧边菜单（新增游戏自动出现）
-   3. 顶栏积分/总局数/胜率/净收益实时刷新
-   4. 调用 games.js 中按 game_id 注册的渲染函数搭建面板
+   1. HTTP 封装（Api.get / Api.post；401 自动跳登录页）
+   2. 登录态探测（/api/auth/me），未登录跳 /login
+   3. 从 /api/games 动态生成侧边菜单（新增游戏自动出现）
+   4. 顶栏用户名/积分/总局数/胜率/净收益实时刷新
+   5. 排行榜弹窗（/api/leaderboard）
+   6. 调用 games.js 中按 game_id 注册的渲染函数搭建面板
    ============================================================ */
-console.log("[casino] main.js v2 loaded");
+console.log("[casino] main.js v3 loaded");
 
 const Api = {
     async get(url) {
         const r = await fetch(url);
+        if (r.status === 401) { location.href = "/login"; throw new Error("登录已过期"); }
         return r.json();
     },
     async post(url, body) {
@@ -20,6 +23,7 @@ const Api = {
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify(body || {}),
         });
+        if (r.status === 401) { location.href = "/login"; throw new Error("登录已过期"); }
         return r.json();
     },
 };
@@ -50,6 +54,22 @@ function el(tag, attrs = {}, ...children) {
 // ---------- 页面初始化 ----------
 async function init() {
     try {
+        // 登录态探测：未登录直接跳登录页（无需加载菜单）
+        const me = await Api.get("/api/auth/me");
+        if (!me.ok || !me.logged_in) {
+            location.href = "/login";
+            return;
+        }
+
+        // 管理员入口：服务端按 role 实时判定（提权/降级立即生效，无需重新登录）
+        if (me.is_admin) {
+            const btnAdmin = document.getElementById("btn-admin");
+            if (btnAdmin) {
+                btnAdmin.style.display = "inline-block";
+                btnAdmin.addEventListener("click", () => { location.href = "/admin"; });
+            }
+        }
+
         // 加载游戏菜单
         const gamesData = await Api.get("/api/games");
         if (!gamesData.ok) throw new Error("接口返回异常: /api/games");
@@ -58,13 +78,21 @@ async function init() {
         buildMenu();
         await refreshStats();
 
+        document.getElementById("btn-logout").addEventListener("click", async () => {
+            if (!confirm("确定退出登录吗？进行中的对局将被放弃。")) return;
+            await Api.post("/api/auth/logout");
+            location.href = "/login";
+        });
         document.getElementById("btn-reset").addEventListener("click", async () => {
-            if (!confirm("确定重置玩家积分与所有统计吗？")) return;
+            if (!confirm("确定重置本人积分与所有统计吗？（仅影响当前账号）")) return;
             await Api.post("/api/reset");
             await refreshStats();
             showToast("已重置", "info");
             if (currentGid) switchGame(currentGid);   // 重建面板（含黑杰克待结算态）
         });
+        // 排行榜
+        document.getElementById("btn-leaderboard").addEventListener("click", openLeaderboard);
+        document.getElementById("btn-leaderboard-refresh").addEventListener("click", renderLeaderboard);
         // 借贷面板
         document.getElementById("btn-loan").addEventListener("click", openLoanModal);
         document.getElementById("btn-loan-apply").addEventListener("click", doLoanApply);
@@ -179,7 +207,9 @@ function openRules(game) {
 // ---------- 顶栏统计刷新 ----------
 async function refreshStats() {
     const data = await Api.get("/api/stats");
+    if (data && data.auth === false) { location.href = "/login"; return {}; }   // 会话过期
     const p = data.player || {};
+    document.getElementById("stat-username").textContent = p.username ?? "--";
     document.getElementById("stat-credits").textContent = Num(p.credits);
     document.getElementById("stat-played").textContent = p.games_played ?? 0;
     document.getElementById("stat-winrate").textContent = p.win_rate != null ? (p.win_rate * 100).toFixed(1) + "%" : "--";
@@ -190,6 +220,52 @@ async function refreshStats() {
     const badge = document.getElementById("bankrupt-badge");
     if (badge) badge.style.display = p.bankrupt ? "inline-block" : "none";
     return p;
+}
+
+// ---------- 排行榜 ----------
+async function openLeaderboard() {
+    const modalEl = document.getElementById("leaderboard-modal");
+    renderLeaderboard();
+    if (typeof bootstrap !== "undefined") bootstrap.Modal.getOrCreateInstance(modalEl).show();
+}
+
+async function renderLeaderboard() {
+    const box = document.getElementById("leaderboard-body");
+    box.innerHTML = "";
+    try {
+        const r = await Api.get("/api/leaderboard");
+        const rows = r.leaderboard || [];
+        if (!rows.length) {
+            box.append(el("div", { class: "text-secondary small", text: "还没有任何玩家战绩。" }));
+            return;
+        }
+        const tbl = el("table", { class: "table table-sm table-striped mb-0", style: "white-space:nowrap;" });
+        tbl.append(el("thead", {}, el("tr", {},
+            el("th", { text: "#" }),
+            el("th", { text: "玩家" }),
+            el("th", { class: "text-end", text: "净收益" }),
+            el("th", { class: "text-end", text: "积分" }),
+            el("th", { class: "text-end", text: "总局数" }),
+            el("th", { class: "text-end", text: "胜率" }),
+            el("th", { class: "text-end", text: "净资产" }))));
+        const tb = el("tbody", {});
+        const medal = { 1: "🥇", 2: "🥈", 3: "🥉" };
+        for (const row of rows) {
+            tb.append(el("tr", {},
+                el("td", { text: medal[row.rank] || row.rank }),
+                el("td", { text: row.username }),
+                el("td", { class: "text-end fw-bold " + (row.net > 0 ? "text-success" : row.net < 0 ? "text-danger" : ""), text: Num(row.net) }),
+                el("td", { class: "text-end", text: Num(row.credits) }),
+                el("td", { class: "text-end", text: row.games_played }),
+                el("td", { class: "text-end", text: (row.win_rate * 100).toFixed(1) + "%" }),
+                el("td", { class: "text-end" + (row.bankrupt ? " text-danger fw-bold" : ""), text: row.bankrupt ? "⚠️ 破产" : Num(Math.round(row.equity)) })));
+        }
+        tbl.append(tb);
+        box.append(el("div", { class: "table-responsive" }, tbl));
+        box.append(el("div", { class: "text-secondary small mt-2", text: "按净收益排序；净资产 = 积分 − 欠款。" }));
+    } catch (e) {
+        box.append(el("div", { class: "text-danger small", text: "加载排行榜失败：" + e.message }));
+    }
 }
 
 function Num(n) { return n == null ? "--" : n.toLocaleString(); }
@@ -224,7 +300,7 @@ async function refreshLoanStatus() {
     if (!box) return;
     box.innerHTML = "";
     try {
-        const r = await Api.get("/api/loan/status?player_name=player");
+        const r = await Api.get("/api/loan/status");
         const loans = r.loans || [];
         const outstanding = Math.round(r.total_outstanding || 0);
         const equity = Math.round(r.equity ?? 0);
@@ -264,7 +340,7 @@ async function doLoanApply() {
     const days = parseInt(document.getElementById("loan-days").value, 10);
     if (!amount || amount <= 0) return showToast("请输入有效借款金额", "error");
     if (!days || days <= 0) return showToast("请输入有效期限", "error");
-    const r = await Api.post("/api/loan/apply", { player_name: "player", amount: amount, days: days });
+    const r = await Api.post("/api/loan/apply", { amount: amount, days: days });
     if (r.status !== "success") return showToast(r.message || "申请失败", "error");
     showToast(r.message || "借款成功", "success");
     await refreshLoanStatus();
@@ -274,7 +350,7 @@ async function doLoanApply() {
 async function doLoanRepay() {
     const repayInput = document.getElementById("loan-repay-amount");
     const repayVal = repayInput ? parseInt(repayInput.value, 10) : NaN;
-    const body = { player_name: "player" };
+    const body = {};
     if (Number.isFinite(repayVal) && repayVal > 0) body.amount = repayVal;   // 部分还款
     const r = await Api.post("/api/loan/repay", body);
     if (r.status !== "success") return showToast(r.message || "还款失败", "error");
@@ -286,7 +362,7 @@ async function doLoanRepay() {
 
 async function doLoanDefault() {
     if (!confirm("确定触发违约吗？将计收罚息并影响积分。")) return;
-    const r = await Api.post("/api/loan/default", { player_name: "player" });
+    const r = await Api.post("/api/loan/default", {});
     if (r.status !== "default") return showToast(r.message || "操作失败", "error");
     showToast(r.message || "已触发违约", "error");
     await refreshLoanStatus();

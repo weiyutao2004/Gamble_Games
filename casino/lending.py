@@ -7,13 +7,36 @@
 - 破产后无法继续下注，需先偿还部分欠款才能恢复。
 """
 import json
+import os
+import tempfile
+import threading
 from datetime import datetime, timedelta
-
-from casino.config import LOAN_DATA_FILE
-from casino.store import get_player
 
 # 每笔借款的递增编号（用于区分多笔借款）；启动时从存档恢复，避免重启后 id 冲突
 _loan_seq = 0
+
+_save_lock = threading.Lock()
+
+
+def _loan_file():
+    """运行时读取配置（测试 fixture 会把 LOAN_DATA_FILE 指向临时目录）。"""
+    from casino.config import LOAN_DATA_FILE
+    return LOAN_DATA_FILE
+
+
+def _atomic_write(path, text: str):
+    """原子落盘，避免并发写撕裂 JSON。"""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with _save_lock:
+        fd, tmp_path = tempfile.mkstemp(dir=str(path.parent), suffix=".tmp")
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                handle.write(text)
+            os.replace(tmp_path, path)
+        except BaseException:
+            if os.path.exists(tmp_path):
+                os.unlink(tmp_path)
+            raise
 
 
 def _alloc_loan_id():
@@ -150,19 +173,18 @@ class CreditManager:
 
     # ---------------- 持久化 ----------------
     def save(self):
-        """把当前全部借款写入 LOAN_DATA_FILE（JSON）。"""
+        """把当前全部借款写入 LOAN_DATA_FILE（JSON，原子写）。"""
         data = {
             "next_loan_id": _loan_seq,
             "loans": [l.to_dict() for lst in self.loans.values() for l in lst],
         }
-        LOAN_DATA_FILE.parent.mkdir(parents=True, exist_ok=True)
-        LOAN_DATA_FILE.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+        _atomic_write(_loan_file(), json.dumps(data, ensure_ascii=False, indent=2))
 
     def load(self):
         """从 LOAN_DATA_FILE 读取恢复借款记录；文件不存在或损坏则留在空态。"""
         try:
-            raw = json.loads(LOAN_DATA_FILE.read_text(encoding="utf-8"))
-        except (FileNotFoundError, json.JSONDecodeError):
+            raw = json.loads(_loan_file().read_text(encoding="utf-8"))
+        except (FileNotFoundError, json.JSONDecodeError, OSError):
             return
         self.loans = {}
         for d in raw.get("loans", []):
@@ -172,13 +194,17 @@ class CreditManager:
         max_id = max((l.loan_id for lst in self.loans.values() for l in lst), default=0)
         _prime_loan_seq(max_id)
 
-    def clear_all(self):
-        """清空全部借款并删除存档文件。"""
-        self.loans = {}
-        try:
-            LOAN_DATA_FILE.unlink()
-        except FileNotFoundError:
-            pass
+    def clear_all(self, player_name=None):
+        """清空借款：指定玩家名则只清该玩家的，否则清空全部并删除存档。"""
+        if player_name is None:
+            self.loans = {}
+            try:
+                _loan_file().unlink()
+            except (FileNotFoundError, OSError):
+                pass
+            return
+        self.loans.pop(player_name, None)
+        self.save()
 
     # ---------------- 查询 ----------------
     def get_loans(self, player_name):
@@ -207,25 +233,25 @@ class CreditManager:
         return sum(l.current_owed for l in self.active_loans(player_name))
 
     # ---------------- 额度与破产 ----------------
-    def quota(self):
-        """贷款额度 = 当前总积分的 50%。"""
-        return get_player().credits * self.LOAN_QUOTA_RATIO
+    def quota(self, player):
+        """贷款额度 = 该玩家当前总积分的 50%（player 为 store.Player）。"""
+        return player.credits * self.LOAN_QUOTA_RATIO
 
-    def available_quota(self, player_name):
-        """还可借额度 = 额度 − 累计欠款。"""
-        return self.quota() - self.outstanding_total(player_name)
+    def available_quota(self, player):
+        """还可借额度 = 额度 − 该玩家累计欠款。"""
+        return self.quota(player) - self.outstanding_total(player.pid)
 
-    def is_bankrupt(self, player_name):
+    def is_bankrupt(self, player):
         """权益 = 当前积分 − 累计欠款 < 0 即破产。"""
-        return get_player().credits - self.outstanding_total(player_name) < 0
+        return player.credits - self.outstanding_total(player.pid) < 0
 
-    def can_borrow(self, player_name, amount):
+    def can_borrow(self, player, amount):
         """检查：累计借款（多笔合计）不能超过总积分的 50%。"""
         if amount <= 0:
             return False, "借款金额必须为正"
-        if amount > self.available_quota(player_name) + 1e-9:
+        if amount > self.available_quota(player) + 1e-9:
             return False, "累计借款不能超过总积分的 {}%（含未结清欠款，当前还可借 {:.0f} 积分）".format(
-                int(self.LOAN_QUOTA_RATIO * 100), max(0, self.available_quota(player_name)))
+                int(self.LOAN_QUOTA_RATIO * 100), max(0, self.available_quota(player)))
         return True, "可以借款"
 
     def add_loan(self, loan):
@@ -236,13 +262,16 @@ class CreditManager:
 credit_manager = CreditManager()
 
 
-def apply_loan(player_name, amount, days, annual_rate=0.18):
-    """申请借款：额度校验通过后到账加积分，借款记录累计。"""
-    can, message = credit_manager.can_borrow(player_name, amount)
+def apply_loan(player, amount, days, annual_rate=0.18):
+    """申请借款：额度校验通过后到账加积分，借款记录累计。
+
+    player 为 store.Player 对象（多用户下由路由层从登录态取得）。
+    """
+    player_name = player.pid
+    can, message = credit_manager.can_borrow(player, amount)
     if not can:
         return {"status": "error", "message": message}
 
-    player = get_player()
     loan = Loan(player_name, amount, days, annual_rate)
     credit_manager.add_loan(loan)
     player.credit(amount)
@@ -260,20 +289,20 @@ def apply_loan(player_name, amount, days, annual_rate=0.18):
         "end_date": loan.end_date.strftime("%Y-%m-%d"),
         "total_loans": seq,
         "total_outstanding": credit_manager.outstanding_total(player_name),
-        "available_quota": credit_manager.available_quota(player_name),
-        "bankrupt": credit_manager.is_bankrupt(player_name),
+        "available_quota": credit_manager.available_quota(player),
+        "bankrupt": credit_manager.is_bankrupt(player),
         "message": "借款申请成功（第 {} 笔），{} 天后需偿还 {:.2f} 积分".format(
             seq, days, amount + amount * annual_rate * days / 365),
     }
 
 
-def repay_loan(player_name, amount=None):
+def repay_loan(player, amount=None):
     """全额或部分偿还；留空为全额，优先偿还最早的一笔借款。"""
+    player_name = player.pid
     active = credit_manager.active_loans(player_name)
     if not active:
         return {"status": "error", "message": "没有待偿还的借款"}
 
-    player = get_player()
     total_owe = sum(l.current_owed for l in active)
     pay_total = total_owe if amount is None else float(amount)
     if pay_total <= 0:
@@ -305,12 +334,13 @@ def repay_loan(player_name, amount=None):
         "paid_detail": detail,
         "total_outstanding": credit_manager.outstanding_total(player_name),
         "remaining_loans": len(credit_manager.active_loans(player_name)),
-        "bankrupt": credit_manager.is_bankrupt(player_name),
+        "bankrupt": credit_manager.is_bankrupt(player),
     }
 
 
-def default_loan(player_name):
+def default_loan(player):
     """对最早的一笔未结清借款触发违约（罚息计入负债）。"""
+    player_name = player.pid
     active = credit_manager.active_loans(player_name)
     if not active:
         return {"status": "error", "message": "没有待偿还的借款"}
@@ -323,5 +353,5 @@ def default_loan(player_name):
         "message": result["message"],
         "amount_owed": result["amount_owed"],
         "total_outstanding": credit_manager.outstanding_total(player_name),
-        "bankrupt": credit_manager.is_bankrupt(player_name),
+        "bankrupt": credit_manager.is_bankrupt(player),
     }

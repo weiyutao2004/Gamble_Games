@@ -5,6 +5,8 @@ venv/
 env/
 data/player_state.json
 data/loans.json
+data/users.json
+data/players/
 .vscode/
 .idea/
 .DS_Store

@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="zh-CN" data-bs-theme="dark">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>🔐 登录 · 赌场游戏模拟器</title>
+    <link href="{{ url_for('static', filename='vendor/bootstrap/css/bootstrap.min.css') }}" rel="stylesheet">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}?v=3">
+    <style>
+        .login-wrap { max-width: 400px; margin: 8vh auto 0; }
+        .brand-emoji { font-size: 3rem; }
+    </style>
+</head>
+<body>
+
+<div class="login-wrap">
+    <div class="text-center mb-3">
+        <div class="brand-emoji">🎰</div>
+        <h4 class="fw-bold mb-1">赌场游戏模拟器</h4>
+        <div class="text-secondary small">仅学习娱乐，无真实金钱 · 局域网多人版</div>
+    </div>
+
+    <div class="card edge-card">
+        <div class="card-header">
+            <ul class="nav nav-tabs card-header-tabs" role="tablist">
+                <li class="nav-item">
+                    <button class="nav-link active" id="tab-login" data-bs-toggle="tab" data-bs-target="#pane-login" type="button">登录</button>
+                </li>
+                <li class="nav-item">
+                    <button class="nav-link" id="tab-register" data-bs-toggle="tab" data-bs-target="#pane-register" type="button">注册新账号</button>
+                </li>
+            </ul>
+        </div>
+        <div class="card-body">
+            <div class="tab-content">
+                <!-- 登录 -->
+                <div class="tab-pane fade show active" id="pane-login" role="tabpanel">
+                    <form id="form-login">
+                        <div class="mb-3">
+                            <label class="form-label small text-secondary">用户名</label>
+                            <input type="text" class="form-control" id="login-username" maxlength="16" autocomplete="username" required>
+                        </div>
+                        <div class="mb-3">
+                            <label class="form-label small text-secondary">密码</label>
+                            <input type="password" class="form-control" id="login-password" autocomplete="current-password" required>
+                        </div>
+                        <button type="submit" class="btn btn-warning w-100">进入赌场</button>
+                    </form>
+                </div>
+                <!-- 注册 -->
+                <div class="tab-pane fade" id="pane-register" role="tabpanel">
+                    <form id="form-register">
+                        <div class="mb-3">
+                            <label class="form-label small text-secondary">用户名（2~16 字符，中文/字母/数字/下划线/连字符）</label>
+                            <input type="text" class="form-control" id="reg-username" maxlength="16" autocomplete="username" required>
+                        </div>
+                        <div class="mb-1">
+                            <label class="form-label small text-secondary">密码（至少 4 个字符）</label>
+                            <input type="password" class="form-control" id="reg-password" autocomplete="new-password" required>
+                        </div>
+                        <div class="mb-3">
+                            <label class="form-label small text-secondary">确认密码</label>
+                            <input type="password" class="form-control" id="reg-password2" autocomplete="new-password" required>
+                        </div>
+                        <button type="submit" class="btn btn-warning w-100">注册并进入</button>
+                    </form>
+                </div>
+            </div>
+        </div>
+        <div class="card-footer small text-secondary">
+            每位玩家独立积分与统计（初始 10,000 积分），可点击顶栏「🏆 排行榜」查看全服战绩。
+        </div>
+    </div>
+
+    <div class="alert alert-danger mt-3 py-2 small" id="login-error" style="display:none"></div>
+</div>
+
+<script src="{{ url_for('static', filename='vendor/bootstrap/js/bootstrap.bundle.min.js') }}"></script>
+<script>
+async function post(url, body) {
+    const r = await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body || {}),
+    });
+    return r.json();
+}
+
+function showError(msg) {
+    const box = document.getElementById("login-error");
+    box.textContent = "⚠️ " + msg;
+    box.style.display = "block";
+}
+
+function enter() { location.href = "/"; }
+
+document.getElementById("form-login").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    document.getElementById("login-error").style.display = "none";
+    const r = await post("/api/auth/login", {
+        username: document.getElementById("login-username").value,
+        password: document.getElementById("login-password").value,
+    });
+    if (r.ok) enter(); else showError(r.error || "登录失败");
+});
+
+document.getElementById("form-register").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    document.getElementById("login-error").style.display = "none";
+    const pw = document.getElementById("reg-password").value;
+    const pw2 = document.getElementById("reg-password2").value;
+    if (pw !== pw2) return showError("两次输入的密码不一致");
+    const r = await post("/api/auth/register", {
+        username: document.getElementById("reg-username").value,
+        password: pw,
+    });
+    if (r.ok) enter(); else showError(r.error || "注册失败");
+});
+</script>
+</body>
+</html>

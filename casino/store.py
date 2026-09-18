@@ -1,12 +1,12 @@
-"""玩家状态与统计（单例）。
+"""玩家状态与统计（多用户注册表）。
 
 职责：
-- 维护玩家虚拟积分与对局统计（总局数/胜场/和局/投入/返还/净收益）
-- 按游戏维度记录各子表的统计
-- JSON 持久化：改动即落盘，重启不丢数据；删除 data/player_state.json 即重置
+- Player：单个玩家的虚拟积分与对局统计（总局数/胜场/和局/投入/返还/净收益）
+- PlayerStore：用户名 -> Player 的注册表；每人独立 JSON 存档（data/players/<username>.json）
+- 旧版单人存档 data/player_state.json 在首次访问时自动迁移为 players/player.json
 
 扩展提示：
-- 想换成 SQLite / Redis，只需把 save/load 两个函数替换为数据库读写，
+- 想换成 SQLite / Redis，只需替换 PlayerStore 的 _load/_save 与 all_summaries，
   上层（路由层）不需要任何改动。
 """
 import json
@@ -14,7 +14,7 @@ import os
 import tempfile
 import threading
 
-from .config import DATA_FILE, INITIAL_CREDITS
+from .config import INITIAL_CREDITS
 
 
 # Atomic replacement prevents truncated JSON; the lock also avoids Windows
@@ -44,10 +44,10 @@ def _sanitize_stats(raw) -> dict:
 
 
 class Player:
-    """单玩家虚拟身份：积分 + 统计"""
+    """单个玩家虚拟身份：积分 + 统计（pid 即用户名）"""
 
-    def __init__(self, credits: int = INITIAL_CREDITS):
-        self.pid = "player"
+    def __init__(self, credits: int = INITIAL_CREDITS, pid: str = "player"):
+        self.pid = pid
         self.credits = credits
         self.stats = _zero_stats()          # 全游戏汇总
         self.by_game = {}                   # game_id -> 统计子表
@@ -98,18 +98,8 @@ class Player:
         }
 
     def save(self):
-        DATA_FILE.parent.mkdir(parents=True, exist_ok=True)
-        text = json.dumps(self.to_dict(), ensure_ascii=False, indent=2)
-        with _save_lock:
-            fd, tmp_path = tempfile.mkstemp(dir=str(DATA_FILE.parent), suffix=".tmp")
-            try:
-                with os.fdopen(fd, "w", encoding="utf-8") as handle:
-                    handle.write(text)
-                os.replace(tmp_path, DATA_FILE)
-            except BaseException:
-                if os.path.exists(tmp_path):
-                    os.unlink(tmp_path)
-                raise
+        """落盘该玩家存档（委托 PlayerStore 的原子写）。"""
+        _atomic_write(_player_file(self.pid), json.dumps(self.to_dict(), ensure_ascii=False, indent=2))
 
     def reset(self):
         """重置为初始状态"""
@@ -127,41 +117,171 @@ def _decorate(table: dict) -> dict:
     }
 
 
-# ---------------- 模块级单例 ----------------
+# ---------------- 多用户注册表 ----------------
 
-_player = None
-
-
-def get_player() -> Player:
-    """获取全局唯一玩家；首次调用时尝试从磁盘加载。"""
-    global _player
-    if _player is None:
-        _player = _load() or Player()
-    return _player
+def _players_dir():
+    from .config import PLAYERS_DIR
+    return PLAYERS_DIR
 
 
-def _load():
+def _player_file(username: str):
+    """玩家存档路径。
+
+    username 必须是不含路径分隔符的普通名字（防御性检查：万一将来用户名
+    来源变化，也不会把存档写到 data/players/ 之外）。
+    """
+    name = str(username or "").strip()
+    if not name or name != os.path.basename(name) or name in (".", ".."):
+        raise ValueError(f"非法用户名：{username!r}")
+    return _players_dir() / f"{name}.json"
+
+
+def _atomic_write(path, text: str):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with _save_lock:
+        fd, tmp_path = tempfile.mkstemp(dir=str(path.parent), suffix=".tmp")
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                handle.write(text)
+            os.replace(tmp_path, path)
+        except BaseException:
+            if os.path.exists(tmp_path):
+                os.unlink(tmp_path)
+            raise
+
+
+def _migrate_legacy_save():
+    """旧版单人存档 data/player_state.json -> players/player.json（一次性）。"""
+    from .config import DATA_FILE
+    target = _player_file("player")
     try:
-        data = json.loads(DATA_FILE.read_text(encoding="utf-8"))
-    except (FileNotFoundError, json.JSONDecodeError, OSError):
-        return None
-    if not isinstance(data, dict):
-        return None
-    credits = data.get("credits", INITIAL_CREDITS)
-    p = Player(credits=credits if isinstance(credits, int) else INITIAL_CREDITS)
-    p.stats = _sanitize_stats(data)
-    by_game = data.get("by_game")
-    p.by_game = {gid: _sanitize_stats(table) for gid, table in by_game.items()} if isinstance(by_game, dict) else {}
-    return p
+        if DATA_FILE.exists() and not target.exists():
+            target.parent.mkdir(parents=True, exist_ok=True)
+            DATA_FILE.replace(target)
+    except OSError:
+        pass  # 迁移失败不致命：目标玩家会拿到全新存档
 
 
-def reset_player() -> Player:
-    """Reset player and loans before persisting the fresh state."""
-    global _player
-    p = get_player()
-    p.reset()
-    # Delayed import prevents the store/lending module import cycle.
-    from .lending import credit_manager
-    credit_manager.clear_all()
-    p.save()
-    return p
+class PlayerStore:
+    """用户名 -> Player 注册表（进程内缓存 + 每人一份 JSON 存档）。"""
+
+    def __init__(self):
+        self._players = {}
+        self._lock = threading.Lock()
+
+    # ---------------- 读取 ----------------
+    def get(self, username: str) -> Player:
+        """取该用户的 Player；无存档则初始化新档（初始积分）。"""
+        _migrate_legacy_save()
+        with self._lock:
+            player = self._players.get(username)
+            if player is None:
+                player = self._load(username) or Player(pid=username)
+                self._players[username] = player
+            return player
+
+    def _load(self, username: str):
+        try:
+            data = json.loads(_player_file(username).read_text(encoding="utf-8"))
+        except (FileNotFoundError, json.JSONDecodeError, OSError):
+            return None
+        if not isinstance(data, dict):
+            return None
+        credits = data.get("credits", INITIAL_CREDITS)
+        p = Player(credits=credits if isinstance(credits, int) else INITIAL_CREDITS, pid=username)
+        p.stats = _sanitize_stats(data)
+        by_game = data.get("by_game")
+        p.by_game = {gid: _sanitize_stats(table) for gid, table in by_game.items()} if isinstance(by_game, dict) else {}
+        return p
+
+    # ---------------- 写入 ----------------
+    def save(self, player: Player):
+        _atomic_write(_player_file(player.pid), json.dumps(player.to_dict(), ensure_ascii=False, indent=2))
+
+    # ---------------- 重置 ----------------
+    def reset(self, player: Player) -> Player:
+        """重置该玩家积分统计并清空其借款，落盘新档。"""
+        player.reset()
+        # Delayed import prevents the store/lending module import cycle.
+        from .lending import credit_manager
+        credit_manager.clear_all(player.pid)
+        self.save(player)
+        return player
+
+    # ---------------- 排行榜 ----------------
+    def all_summaries(self) -> list:
+        """扫描存档目录返回所有玩家摘要（内存缓存与磁盘并集）。
+
+        摘要字段：username / credits / net / games_played / games_won / win_rate
+        """
+        _migrate_legacy_save()
+        usernames = {p.pid for p in self._players.values()}
+        try:
+            usernames |= {path.stem for path in _players_dir().glob("*.json")}
+        except OSError:
+            pass
+
+        rows = []
+        for username in sorted(usernames):
+            player = self._players.get(username) or self._load(username)
+            if player is None:
+                continue
+            d = player.to_dict()
+            rows.append({
+                "username": username,
+                "credits": d["credits"],
+                "net": d["net"],
+                "games_played": d["games_played"],
+                "games_won": d["games_won"],
+                "win_rate": d["win_rate"],
+            })
+        return rows
+
+    # ---------------- 删除（管理员操作） ----------------
+    def delete(self, username: str) -> bool:
+        """删除该玩家的内存缓存与磁盘存档；返回是否真的删掉了文件。"""
+        with self._lock:
+            self._players.pop(username, None)
+        try:
+            _player_file(username).unlink()
+            return True
+        except (FileNotFoundError, OSError):
+            return False
+
+    def save_exists(self, username: str) -> bool:
+        """该玩家是否已有落盘存档（管理员面板用它区分"未玩过"与"有存档"）。
+
+        注意：不能只看内存缓存 —— players.get() 会为已登录用户创建占位对象
+        （尚未写盘），summary_of() 对占位对象同样会返回摘要，因此必须以文件为准。
+        """
+        try:
+            return _player_file(username).is_file()
+        except OSError:
+            return False
+
+    def summary_of(self, username: str) -> dict | None:
+        """单个玩家的摘要（管理员面板用；无存档返回 None）。"""
+        player = self._players.get(username) or self._load(username)
+        if player is None:
+            return None
+        d = player.to_dict()
+        return {
+            "username": username,
+            "credits": d["credits"],
+            "net": d["net"],
+            "games_played": d["games_played"],
+            "games_won": d["games_won"],
+            "games_pushed": d["games_pushed"],
+            "total_wagered": d["total_wagered"],
+            "total_returned": d["total_returned"],
+            "win_rate": d["win_rate"],
+        }
+
+    # ---------------- 测试辅助 ----------------
+    def reset_for_testing(self):
+        """清空内存缓存（fixture 会把存档目录指向临时位置后调用）。"""
+        with self._lock:
+            self._players = {}
+
+
+players = PlayerStore()

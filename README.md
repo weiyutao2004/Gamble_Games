@@ -1,7 +1,8 @@
 # 🎰 赌场游戏模拟器 — 纯学习与娱乐用途
 
-一个 **Python Flask 后端 + 原生 JavaScript / Bootstrap 5 前端** 的单页应用（SPA），使用**虚拟积分**、不涉及任何真实金钱。
+一个 **Python Flask 后端 + 原生 JavaScript / Bootstrap 5 前端** 的**多用户**网页应用，使用**虚拟积分**、不涉及任何真实金钱。
 支持 **百家乐、骰宝、二十一点、轮盘、扑克（梭哈）、老虎机、电子梭哈** 七款游戏，并内置 **多笔虚拟借贷 + 破产结算** 系统，自带积分统计/胜率报表与逐局过程动画。
+每位玩家**注册/登录自己的账号**，积分、借贷与进行中的牌局互相隔离；管理员另有 **`/admin` 管理面板**（账号列表、提权/降级、调分、重置、删存档/删账号）。
 
 > ⚠️ 仅用于 **编程学习与娱乐**，绝无真实博彩内容。所有赔率均为模拟。
 
@@ -15,6 +16,8 @@
   - **破产判定**：净资产（积分 − 累计欠款）< 0 即破产，破产后禁止下注，需先还款恢复。
 - ▶️ **一键启动**：Windows 用户直接运行 `start.ps1` 即可启动并自动打开浏览器。
 - 🎬 **分步过程动画**：百家乐/骰宝/轮盘/老虎机/扑克逐张、逐项播放发牌、摇骰、转盘、转轴动画。
+- 🔐 **多用户账号**：注册/登录后各自拥有独立积分、借贷与牌局存档（`data/players/<用户名>.json`），多人同时游戏也不会串局。
+- 🛠️ **管理面板 `/admin`**：汇总卡片 + 账号表，支持提权/降级、调分、重置、删存档/删账号；判权实时查库，改动立即生效。
 
 ---
 
@@ -57,20 +60,69 @@ http://127.0.0.1:5000
 # 仅本机访问
 .\start-prod.ps1
 
-# 仅限可信局域网；所有访问者共用积分、借贷和进行中的牌局
+# 仅限可信局域网；每位访问者各自注册账号，积分、借贷与牌局彼此隔离
 .\start-prod.ps1 -Lan
 ```
 
 也可直接运行 `python serve.py --host 0.0.0.0 --port 8080 --threads 8`。对外服务前请设置随机的 `CASINO_SECRET_KEY` 环境变量。
 
-（可选）运行测试 —— 需额外安装 `pytest`（见 `requirements.txt` 开发依赖段）：
+（可选）运行测试 —— 后端用 `pytest`（见 `requirements.txt` 开发依赖段），前端用 Node 跑零依赖冒烟脚本：
 
 ```bash
 python -m pip install pytest
-python -m pytest tests -v
-# 前端冒烟（需 Node.js）：
-node tests/frontend_smoke.mjs
+python -m pytest tests -v          # 68 个用例：游戏逻辑 / API 资金流 / 账号 / 多玩家隔离 / 管理员
+node tests/frontend_smoke.mjs      # 前端冒烟（需 Node.js 18+，无需 npm 安装任何包）
 ```
+
+前端冒烟脚本用最小 DOM/网络桩真实执行 `static/js/admin.js`，
+可以捕获 `node --check` 抓不到的**作用域/嵌套错位**类问题（例如函数被误嵌进另一个函数后不再全局可见）。
+
+---
+
+## 多用户与管理员
+
+### 账号与隔离
+
+- 打开页面即进入 `/login`；注册后自动登录，之后所有游戏 / 借贷 / 统计接口都以**当前会话**为准（不再传 `player_name`）；
+- 每位玩家拥有独立存档 `data/players/<用户名>.json` 与**独立的游戏实例**：两人同时玩 21 点也不会互相串局（旧版共用实例的 bug 已由 `tests/test_isolation.py` 锁定）；
+- 用户名 2~16 字符（中文 / 字母 / 数字 / `_` / `-`），大小写不敏感查重，并排除 Windows 保留名（`CON`、`NUL` 等）；
+- 密码使用 werkzeug `pbkdf2` 哈希存储，**不保存明文**。
+
+### 管理员账号（启动自动引导，无需手动跑脚本）
+
+应用启动时 `app.create_app()` 会自动调用 `casino.users.ensure_admin_user`：
+
+| 场景 | 行为 |
+| --- | --- |
+| 账号不存在 | 创建为管理员 |
+| 账号已存在但不是管理员（“抢注”） | **提权为管理员并同步重置密码**（否则抢注者白拿管理权限） |
+| 已是管理员 | 保留其现有密码（除非显式要求重置） |
+
+默认账号 `admin` / `Admin@2024`，可用环境变量覆盖（生产环境请务必设置）：
+
+```powershell
+$env:CASINO_ADMIN_USER = "boss"
+$env:CASINO_ADMIN_PASS = "S3cret-Pass"
+python app.py
+```
+
+> 想在服务运行期间单独校正密码，可运行 `python scripts/create_admin.py --reset-password`（可选，非必需）。
+
+### `/admin` 管理面板
+
+管理员登录后大厅顶栏会出现「🛠️ 管理」按钮，也可直接访问 `/admin`：
+
+- **汇总卡片**：账号总数 / 管理员数 / 有存档玩家 / 全服积分与欠款 / 总局数 / 破产人数 / 进行中对局；
+- **账号表**：角色、积分、欠款、净资产、总局数、胜率、净收益、状态徽章（无存档 / 对局中 / 破产 / 本账号）；
+- **行内操作**：提权 ↔ 降级、设置或 ± 调分、重置（积分统计归零 + 清空借款 + 丢弃进行中对局）、删存档（保留账号）、删账号（连带存档与借款）。
+
+安全约束（均有测试覆盖）：
+
+- 判权**实时查库**（`users.is_admin`）而非使用 `session["role"]`，提权 / 降级**立即生效、无需重新登录**；
+- 普通玩家访问 `/admin` 或管理接口得到 **403**，未登录得到 **401**（前端自动跳登录页）；
+- 不能给自己降级、不能删除当前登录账号，系统始终**至少保留一名管理员**；
+- 单次调分有绝对值上限（`ADMIN_MAX_CREDITS = 1e8`），且积分不允许为负；
+- 「重置」会同时丢弃该玩家进行中的对局，避免旧押注结算时把派彩加进已重置的余额（凭空得分）。
 
 ---
 
@@ -94,9 +146,12 @@ waitress-serve --listen=127.0.0.1:5000 app:app
 
 **Q3：积分/借款存哪里？怎么重置？**
 
-- 每局后自动保存到 `data/player_state.json`，借贷记录保存到 `data/loans.json`；
-- 页面右上角「重置」可清空积分与统计；
-- 手动删除上述两个文件后刷新即“重开”。
+- 账号表：`data/users.json`（用户名 → 密码哈希 + 角色）；
+- 各玩家存档：`data/players/<用户名>.json`（积分与统计，每人一份，互不影响）；
+- 借款记录：`data/loans.json`；旧版单人存档 `data/player_state.json` 会在首次访问时自动迁移为 `data/players/player.json`；
+- 页面右上角「重置」只清空**当前账号**的积分与统计（同时清空其借款）；
+- 管理员在 `/admin` 可对任意账号「重置 / 删存档 / 删账号」；
+- 删除整个 `data/` 目录后重启即“全新开服”（管理员账号会在启动时自动重建）。
 
 
 ---
@@ -104,17 +159,22 @@ waitress-serve --listen=127.0.0.1:5000 app:app
 ## 项目结构
 
 ```
-Gamble/
-├── app.py                     # Flask 入口：create_app() / 根路由
-├── start.ps1                  # ★ Windows 一键启动脚本
+Gamblev4/
+├── app.py                     # Flask 入口：首页 / 登录页 / 管理页 + 启动引导管理员
+├── serve.py                   # 生产入口（waitress 多线程）
+├── start.ps1 / start-prod.ps1 # ★ Windows 一键启动（开发 / 生产）
 ├── requirements.txt           # 运行时依赖(+)开发可选依赖
 ├── README.md
+├── scripts/
+│   └── create_admin.py        # （可选）手动创建/校正管理员账号
 ├── casino/                    # 后端核心包
 │   ├── __init__.py
 │   ├── config.py              # 初始积分、数据文件路径等常量
 │   ├── rng.py                 # RNG 包装（可注入种子，便于测试复现）
 │   ├── cards.py               # Card/Deck + 百家乐/21点/梭哈牌型工具
-│   ├── store.py               # Player 单例：积分与统计（JSON 持久化）
+│   ├── store.py               # PlayerStore：多用户积分与统计（每人一份 JSON 存档）
+│   ├── users.py               # ★ 账号注册表：pbkdf2 密码哈希 + 角色 + 管理员引导
+│   ├── concurrency.py         # 全局状态锁（多线程下保护资金与对局写入）
 │   ├── lending.py             # ★ 借贷模拟器 v2：多笔借贷/50%额度/部分还款/破产
 │   ├── research/              # ★ 概率研究模块（解析期望/赌徒破产/蒙特卡洛）
 │   │   ├── __init__.py
@@ -133,9 +193,11 @@ Gamble/
 │   │   └── videopoker.py      # ★ 电子梭哈（持牌换牌，按牌型赔率派彩）
 │   └── routes/
 │       ├── __init__.py
-│       └── api.py             # REST API 蓝图（游戏/统计/借贷/破产保护）
+│       └── api.py             # REST API 蓝图（账号/游戏/统计/借贷/研究/管理员）
 ├── templates/
-│   └── index.html             # 单页前端（Bootstrap 5，深色主题，含借贷弹窗）
+│   ├── index.html             # 大厅单页前端（Bootstrap 5，深色主题，含借贷弹窗）
+│   ├── login.html             # 登录 / 注册页
+│   └── admin.html             # ★ 管理面板页（仅管理员可访问）
 ├── static/
 │   ├── css/style.css          # 主题与过程动画样式
 │   ├── js/
@@ -143,10 +205,19 @@ Gamble/
 │   │   ├── main.js            # 菜单/状态栏/API 封装/借贷与破产 UI
 │   │   ├── games.js           # ★ 各游戏的页面渲染（按 game_id 注册）
 │   │   ├── charts.js          # 零依赖 Canvas 图表（折线/柱状，高清适配）
-│   │   └── research.js        # ★ 概率研究面板（优势表/蒙特卡洛/赌徒破产/21点策略/连败/凯利等6个标签页）
+│   │   ├── research.js        # ★ 概率研究面板（优势表/蒙特卡洛/赌徒破产/21点策略/连败/凯利等6个标签页）
+│   │   └── admin.js           # ★ 管理面板脚本（汇总卡片/账号表/提权/调分/重置/删除）
 │   └── vendor/                # 本地 Bootstrap（离线可用）
-├── data/                      # 运行时数据（player_state.json，自动生成）
-└── tests/                     # （可选）pytest 单元测试 + 前端冒烟
+├── data/                      # 运行时数据（自动生成）：users.json / players/*.json / loans.json
+└── tests/                     # pytest 单元测试 + Node 前端冒烟
+    ├── conftest.py            # 临时数据目录隔离 + 登录辅助 fixture
+    ├── test_game_logic.py     # 各游戏赔率与牌型纯函数
+    ├── test_steps.py          # 分步动画 steps 结构与结果一致性
+    ├── test_api_flow.py       # 接口资金流（含固定 seed 的确定性用例）
+    ├── test_auth.py           # 注册 / 登录 / 登出 / 未登录保护
+    ├── test_isolation.py      # 多玩家隔离（串局回归）
+    ├── test_admin.py          # ★ 管理员引导/权限/提权/调分/重置/删除
+    └── frontend_smoke.mjs     # ★ 前端冒烟（Node，零依赖）
 ```
 ---
 
@@ -154,17 +225,30 @@ Gamble/
 
 | 方法 | 路径 | 说明 |
 | ---  | --- | --- |
-| GET  | `/` | 前端页面 |
+| GET  | `/` | 大厅页面（未登录时前端跳 `/login`） |
+| GET  | `/login` | 登录 / 注册页 |
+| GET  | `/admin` | ★ 管理面板页（仅管理员；非管理员 403，未登录 302 → `/login`） |
+| POST | `/api/auth/register` | 注册并自动登录（JSON: `username`, `password`） |
+| POST | `/api/auth/login` | 登录（JSON: `username`, `password`） |
+| POST | `/api/auth/logout` | 登出（丢弃进行中的对局实例） |
+| GET  | `/api/auth/me` | 当前登录态（`logged_in` / `role` / `is_admin`） |
 | GET  | `/api/games` | 游戏菜单（含赔率） |
 | POST | `/api/games/<gid>/play` | 下注并结算（多步游戏=发牌） |
 | POST | `/api/games/<gid>/action` | 多步游戏动作（blackjack 的 `hit`/`stand`/`double`） |
 | POST | `/api/games/<gid>/reset` | 放弃多步对局，退还押注 |
 | GET  | `/api/stats` | 玩家积分与统计（含 `bankrupt` 破产标记） |
-| POST | `/api/reset` | 重置玩家与所有对局 |
-| POST | `/api/loan/apply` | 申请借贷（JSON: `player_name`, `amount`, `days`, `annual_rate`）|
-| POST | `/api/loan/repay` | 偿还借款，支持部分还款（JSON: `player_name`, 可选 `amount`） |
-| GET  | `/api/loan/status` | 借贷状态：借款列表/额度/欠款/净资产/破产（query: `player_name`） |
-| POST | `/api/loan/default` | 对最早一笔未结清借款触发违约（JSON: `player_name`） |
+| POST | `/api/reset` | 重置当前账号的积分与统计（并清空其借款） |
+| POST | `/api/loan/apply` | 申请借贷（JSON: `amount`, `days`, 可选 `annual_rate`）|
+| POST | `/api/loan/repay` | 偿还借款，支持部分还款（可选 `amount`；留空=全额） |
+| GET  | `/api/loan/status` | 借贷状态：借款列表/额度/欠款/净资产/破产 |
+| POST | `/api/loan/default` | 对最早一笔未结清借款触发违约 |
+| GET  | `/api/admin/overview` | ★ 管理面板汇总卡片 |
+| GET  | `/api/admin/users` | ★ 全部账号 + 存档明细 |
+| POST | `/api/admin/users/<u>/role` | ★ 提权 / 降级（JSON: `role` = `admin` \| `player`） |
+| POST | `/api/admin/users/<u>/credits` | ★ 调分（JSON: `mode` = `set` \| `add`, `amount`） |
+| POST | `/api/admin/users/<u>/reset` | ★ 重置积分统计 + 清空借款 + 丢弃进行中对局 |
+| DELETE | `/api/admin/users/<u>/save` | ★ 删除存档（保留账号，下次登录重新发放初始积分） |
+| DELETE | `/api/admin/users/<u>` | ★ 删除账号（连带存档与借款） |
 | GET  | `/api/research/house_edge` | 各游戏下注项的解析胜率/EV/庄家优势 |
 | GET  | `/api/research/gamblers_ruin` | 赌徒破产（query: `wealth`, `goal`, `p`） |
 | GET  | `/api/research/simulate` | 蒙特卡洛模拟（query: `game`, `n`, `bet`, 可选 `kind`/`value`/`seed`） |
@@ -172,6 +256,8 @@ Gamble/
 | GET  | `/api/research/streaks` | 连败长度分布统计（query: `game`, `n`, 可选 `kind`/`value`） |
 | GET  | `/api/research/kelly` | 凯利公式下注比例（query: `p`, `payout`：满/半凯利、是否有优势） |
 
+> **登录与权限**：`/api/games`、`/api/leaderboard`、`/api/research/*` 为公开接口；其余接口都需要登录（未登录返回 **401** + `auth: false`），`/api/admin/*` 与 `/admin` 另需管理员权限（返回 **403**）。
+>
 > **破产保护**：破产状态下调用任意 `/api/games/<gid>/play` 会返回 400「请先偿还部分欠款」。
 
 ---
@@ -306,11 +392,12 @@ gameRenderers.mygame = (ctl) => {
 
 ## 关键设计说明
 
-- **游戏注册表**（`casino/games/__init__.py`）：`id → 游戏实例` 单例，后端接口/前端菜单全部由它驱动。
+- **游戏注册表**（`casino/games/__init__.py`）：`id → 游戏原型实例` 提供元信息；真正参与对局的是**按 (玩家, 游戏) 隔离的实例**（`get_game(username, gid)`），多步对局状态因此不会串局。
 - **统一结果结构**（`GameResult`）：所有游戏返回同一份 `{won, amount, total_bet, message, details, settled}`。
 - **过程动画步骤**（`GameStep`）：一次性游戏通过 `build_steps()` 产出 `deal/dice/shake/spin/reel` 等步骤，前端逐步播放。
 - **可测试性**：`RNG(seed)` 支持固定种子；骰宝/老虎机把结算判定抽成纯函数，单元测试可直接验证赔率。
-- **持久化**：积分与统计存 `data/player_state.json`（每次对局/借贷后自动保存）；删除即“重开”。
+- **账号与权限**（`casino/users.py` + `routes/api.py` 的 `require_login` / `require_admin`）：登录态放 Flask session，密码 pbkdf2 哈希；**管理员身份实时查库**，因此提权/降级立即生效。
+- **持久化**：账号 `data/users.json`、各玩家积分统计 `data/players/<用户名>.json`、借款 `data/loans.json`（每次对局/借贷/管理操作后自动原子写盘）；删除 `data/` 即“全新开服”。
 
 ## 免责声明
 

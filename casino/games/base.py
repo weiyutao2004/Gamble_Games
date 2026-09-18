@@ -96,6 +96,7 @@ class BaseGame(ABC):
 
     def __init__(self, seed=None):
         self.rng = RNG(seed if seed is not None else None)
+        self._seed = seed                # 记录种子：实例池复制玩家专属实例时保持可复现性
 
     # ---------------- 元信息 ----------------
     def get_rules(self) -> dict:

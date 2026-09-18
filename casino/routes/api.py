@@ -1,13 +1,23 @@
-"""REST API 蓝图。
+"""REST API 蓝图（多用户版）。
 
 接口一览：
+    POST /api/auth/register          -> 注册新账号（并自动登录）
+    POST /api/auth/login             -> 登录（写入 Flask session）
+    POST /api/auth/logout            -> 登出（清 session 与进行中对局）
+    GET  /api/auth/me                -> 当前登录态（前端启动时探测）
     GET  /api/games                  -> 游戏菜单（含赔率说明，供前端动态渲染）
     POST /api/games/<gid>/play       -> 一次性游戏：下注 + 即时结算
                                          多步游戏：发牌（开始本局）
     POST /api/games/<gid>/action     -> 多步游戏动作：hit / stand / double
     POST /api/games/<gid>/reset      -> 放弃多步对局，退还押注
-    GET  /api/stats                  -> 玩家积分与统计
-    POST /api/reset                  -> 重置玩家与全部对局
+    GET  /api/stats                  -> 当前玩家积分与统计
+    POST /api/reset                  -> 重置当前玩家与全部对局
+    GET  /api/leaderboard            -> 全服排行榜（按净收益排序）
+
+身份模型：
+- 登录态存 Flask session（app.secret_key 签名）；
+- 游戏/统计/借贷路由一律 require_login，玩家由 session 用户名从 PlayerStore 取得；
+- 多步对局状态存于玩家专属游戏实例（games.get_game），玩家之间互不干扰。
 
 资金流约定（所有游戏统一）：
 1. 请求到达时先从玩家余额扣除下注额；
@@ -15,14 +25,113 @@
 3. 多步游戏（黑杰克）中，额外双倍下注在动作执行时由路由补收；
 4. 所有返回体里的 bet/amount/net 均为整数积分。
 """
-from flask import Blueprint, jsonify, request
+from functools import wraps
 
+from flask import Blueprint, jsonify, request, session
+
+from ..games import get_game, drop_user_games, has_active_games
 from ..games.base import GameError
-from ..store import get_player, reset_player
+from ..store import players
+from .. import users as users_mod
+from ..users import AuthError
 from ..lending import apply_loan, repay_loan, default_loan, credit_manager
 from ..concurrency import with_state_lock
 
 bp = Blueprint("api", __name__)
+
+
+# ---------------------------------------------------------------------------
+# 登录态工具
+# ---------------------------------------------------------------------------
+def require_login(fn):
+    """未登录的 JSON 请求统一返回 401（前端据此跳登录页）。"""
+    @wraps(fn)
+    def wrapper(*args, **kwargs):
+        if not session.get("username"):
+            return jsonify({"ok": False, "error": "请先登录", "auth": False}), 401
+        return fn(*args, **kwargs)
+    return wrapper
+
+
+def require_admin(fn):
+    """管理员专属接口：401=未登录，403=已登录但不是管理员。
+
+    注意：管理员身份**实时查库**（users.is_admin），不使用 session["role"]。
+    session 里的 role 在"提权/降级"后不会自动更新，若判权用 session 会出现
+    「刚被降级的人仍能管理」或「刚被提权的人用不了」的窗口期。
+    """
+    @wraps(fn)
+    def wrapper(*args, **kwargs):
+        username = session.get("username")
+        if not username:
+            return jsonify({"ok": False, "error": "请先登录", "auth": False}), 401
+        if not users_mod.is_admin(username):
+            return jsonify({"ok": False, "error": "需要管理员权限"}), 403
+        return fn(*args, **kwargs)
+    return wrapper
+
+
+def current_player():
+    """从登录态取得当前玩家（require_login 已保证 username 存在）。"""
+    return players.get(session["username"])
+
+
+# ---------------------------------------------------------------------------
+# 账号：注册 / 登录 / 登出 / 登录态
+# ---------------------------------------------------------------------------
+@bp.post("/api/auth/register")
+def api_auth_register():
+    data = request.get_json(silent=True) or {}
+    try:
+        user = users_mod.register(data.get("username"), data.get("password"))
+    except AuthError as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 400
+    session["username"] = user["username"]
+    session["role"] = user.get("role", "player")
+    players.get(user["username"]).save()   # 生成初始积分存档
+    return jsonify({"ok": True, "username": user["username"], "role": user.get("role", "player")})
+
+
+@bp.post("/api/auth/login")
+def api_auth_login():
+    data = request.get_json(silent=True) or {}
+    try:
+        user_info = users_mod.verify_login(data.get("username"), data.get("password"))
+    except AuthError as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 400
+    username = user_info["username"]
+    session["username"] = user_info["username"]
+    session["role"] = user_info.get("role", "player")
+    players.get(username)                  # 预热存档（含旧单人存档迁移）
+    return jsonify({
+        "ok": True,
+        "username": user_info["username"],
+        "role": user_info.get("role", "player"),
+    })
+
+
+@bp.post("/api/auth/logout")
+def api_auth_logout():
+    username = session.pop("username", None)
+    if username:
+        drop_user_games(username)          # 丢弃该玩家进行中的对局实例
+    return jsonify({"ok": True})
+
+
+@bp.get("/api/auth/me")
+def api_auth_me():
+    username = session.get("username")
+    if not username:
+        return jsonify({"ok": True, "logged_in": False})
+    user = users_mod.get_user(username) or {"username": username, "role": "player"}
+    role = user.get("role", "player")
+    return jsonify({
+        "ok": True,
+        "logged_in": True,
+        "username": username,
+        "role": role,
+        "is_admin": role == "admin",
+    })
 
 
 class _BadArg(Exception):
@@ -63,22 +172,23 @@ def game_rules(gid):
 
 
 # ---------------------------------------------------------------------------
-# 下注对局（一次性游戏结算；多步游戏发牌）
+# 下注对局（一次性游戏结算；多步游戏发牌）—— 均需登录，状态按玩家隔离
 # ---------------------------------------------------------------------------
 @bp.post("/api/games/<gid>/play")
+@require_login
 @with_state_lock
 def api_play(gid):
-    from ..games import get_registry
-    game = get_registry().get(gid)
+    username = session["username"]
+    game = get_game(username, gid)
     if game is None:
         return jsonify({"ok": False, "error": "未知游戏"}), 404
 
     data = request.get_json(silent=True) or {}
     bet = data.get("bet", 0)
     options = data.get("options", {}) or {}
-    player = get_player()
+    player = current_player()
     # 破产保护：资不抵债（权益 < 0）时禁止下注
-    if credit_manager.is_bankrupt("player"):
+    if credit_manager.is_bankrupt(player):
         return jsonify({"ok": False, "error": "您已资不抵债（破产），请先在【借贷】中偿还部分欠款后再下注"}), 400
 
     deducted = False
@@ -121,10 +231,11 @@ def api_play(gid):
 # 多步游戏动作（黑杰克 hit / stand / double）
 # ---------------------------------------------------------------------------
 @bp.post("/api/games/<gid>/action")
+@require_login
 @with_state_lock
 def api_action(gid):
-    from ..games import get_registry
-    game = get_registry().get(gid)
+    username = session["username"]
+    game = get_game(username, gid)
     if game is None:
         return jsonify({"ok": False, "error": "未知游戏"}), 404
     if not getattr(game, "multi_step", False):
@@ -133,7 +244,7 @@ def api_action(gid):
     data = request.get_json(silent=True) or {}
     action = data.get("action", "")
     options = data.get("options", {}) or {}
-    player = get_player()
+    player = current_player()
 
     try:
         # double 会再投入一倍，先校验余额并暂扣
@@ -168,16 +279,17 @@ def api_action(gid):
 # 多步游戏：放弃对局，退还押注
 # ---------------------------------------------------------------------------
 @bp.post("/api/games/<gid>/reset")
+@require_login
 @with_state_lock
 def api_reset(gid):
-    from ..games import get_registry
-    game = get_registry().get(gid)
+    username = session["username"]
+    game = get_game(username, gid)
     if game is None:
         return jsonify({"ok": False, "error": "未知游戏"}), 404
     # 发牌后不允许取消/放弃对局（防套现；黑杰克/电子梭哈等设置 no_mid_reset=True）
     if getattr(game, "no_mid_reset", False) and getattr(game, "session", None) is not None:
         return jsonify({"ok": False, "error": "本局已在进行中，不能取消（电子梭哈/黑杰克需先换牌或打完结算）"}), 400
-    player = get_player()
+    player = current_player()
     refund = game.reset_session()
     if refund:
         player.credit(refund)
@@ -185,11 +297,12 @@ def api_reset(gid):
     return jsonify({"ok": True, "refund": refund, "player": player_brief(player)})
 
 @bp.get("/api/games/<gid>/state")
+@require_login
 @with_state_lock
 def api_game_state(gid):
     """查询进行中对局状态（多步游戏如黑杰克，用于切换游戏后恢复局面）"""
-    from ..games import get_registry
-    game = get_registry().get(gid)
+    username = session["username"]
+    game = get_game(username, gid)
     if game is None:
         return jsonify({"ok": False, "error": "未知游戏"}), 404
     if not getattr(game, "multi_step", False):
@@ -201,14 +314,12 @@ def api_game_state(gid):
 
 
 @bp.post("/api/reset")
+@require_login
 @with_state_lock
 def api_reset_all():
-    player = reset_player()
-    # reset_player already clears loans before writing the fresh player state.
-    # Cancel all in-progress games; credits have already been reset.
-    from ..games import get_registry
-    for game in get_registry().values():
-        game.reset_session()
+    player = current_player()
+    players.reset(player)                 # 重置该玩家积分并清空其借款
+    drop_user_games(player.pid)           # 取消其所有进行中对局（积分已重置）
     return jsonify({"ok": True, "player": player.to_dict()})
 
 
@@ -216,33 +327,54 @@ def api_reset_all():
 # 玩家统计
 # ---------------------------------------------------------------------------
 @bp.get("/api/stats")
+@require_login
 @with_state_lock
 def api_stats():
-    player = get_player()
+    player = current_player()
     d = player.to_dict()
-    d["bankrupt"] = credit_manager.is_bankrupt("player")
+    d["bankrupt"] = credit_manager.is_bankrupt(player)
+    d["username"] = player.pid
     return jsonify({"ok": True, "player": d})
 
 
+# ---------------------------------------------------------------------------
+# 全服排行榜（按净收益降序；附带净资产与破产标记）
+# ---------------------------------------------------------------------------
+@bp.get("/api/leaderboard")
+def api_leaderboard():
+    rows = players.all_summaries()
+    for row in rows:
+        player = players.get(row["username"])
+        outstanding = credit_manager.outstanding_total(player.pid)
+        row["equity"] = round(player.credits - outstanding, 2)
+        row["bankrupt"] = credit_manager.is_bankrupt(player)
+    rows.sort(key=lambda r: (r["net"], r["equity"]), reverse=True)
+    for i, row in enumerate(rows, 1):
+        row["rank"] = i
+    return jsonify({"ok": True, "leaderboard": rows})
+
+
 @bp.post("/api/loan/apply")
+@require_login
 @with_state_lock
 def api_loan_apply():
+    player = current_player()
     data = request.get_json(silent=True) or {}
-    player_name = data.get("player_name", "player")
     try:
         amount = _num_arg("amount", 0, 1, 10_000_000, source=data)
         days = _num_arg("days", 7, 1, 3650, source=data)
         annual_rate = _num_arg("annual_rate", 0.18, 0.0, 10.0, cast=float, source=data)
     except _BadArg as exc:
         return jsonify({"status": "error", "message": str(exc)}), 400
-    return jsonify(apply_loan(player_name, amount, days, annual_rate))
+    return jsonify(apply_loan(player, amount, days, annual_rate))
 
 
 @bp.post("/api/loan/repay")
+@require_login
 @with_state_lock
 def api_loan_repay():
+    player = current_player()
     data = request.get_json(silent=True) or {}
-    player_name = data.get("player_name", "player")
     raw = data.get("amount")
     if raw in (None, "", 0, "0"):
         amount = None
@@ -251,19 +383,22 @@ def api_loan_repay():
             amount = _num_arg("amount", None, 0.01, 10_000_000, cast=float, source=data)
         except _BadArg as exc:
             return jsonify({"status": "error", "message": str(exc)}), 400
-    return jsonify(repay_loan(player_name, amount=amount))
+    return jsonify(repay_loan(player, amount=amount))
 
 
 @bp.get("/api/loan/status")
+@require_login
 @with_state_lock
 def api_loan_status():
-    player_name = request.args.get("player_name", "player")
+    player = current_player()
+    player_name = player.pid
     loans = credit_manager.get_loans(player_name)
     non_paid = [l for l in loans if l.status != "paid"]
     outstanding = credit_manager.outstanding_total(player_name)
-    credits = get_player().credits
+    credits = player.credits
     return jsonify({
         "ok": True,
+        "username": player_name,
         "has_loan": bool(non_paid),
         "loans": [
             {
@@ -278,21 +413,213 @@ def api_loan_status():
             for l in loans
         ],
         "total_outstanding": outstanding,
-        "quota": credit_manager.quota(),
-        "available_quota": credit_manager.available_quota(player_name),
+        "quota": credit_manager.quota(player),
+        "available_quota": credit_manager.available_quota(player),
         "credits": credits,
         "equity": credits - outstanding,
-        "bankrupt": credit_manager.is_bankrupt(player_name),
+        "bankrupt": credit_manager.is_bankrupt(player),
     })
 
 
 @bp.post("/api/loan/default")
+@require_login
 @with_state_lock
 def api_loan_default():
-    data = request.get_json(silent=True) or {}
-    player_name = data.get("player_name", "player")
-    result = default_loan(player_name)
+    player = current_player()
+    result = default_loan(player)
     return jsonify(result)
+
+# ---------------------------------------------------------------------------
+# 管理员：玩家管理（列表 / 提权降级 / 调分 / 重置 / 删存档 / 删账号）
+# ---------------------------------------------------------------------------
+ADMIN_MAX_CREDITS = 100_000_000        # 单次调分绝对值上限（防手滑打错数字）
+
+
+def _actor() -> str:
+    """当前操作者（require_admin 已保证是管理员）。"""
+    return session["username"]
+
+
+def _admin_count() -> int:
+    """当前管理员数量（用于"至少保留一名管理员"的校验）。"""
+    return sum(1 for name in users_mod.all_usernames() if users_mod.is_admin(name))
+
+
+def _target_username(raw) -> str:
+    """把 URL 里的用户名规范成注册表中的原始大小写；不存在返回空串。"""
+    user = users_mod.get_user(raw)
+    return user["username"] if user else ""
+
+
+def _admin_rows() -> list:
+    """账号表 + 玩家存档合并为管理面板的一行；按净收益降序排列。"""
+    rows = []
+    for username in users_mod.all_usernames():
+        user = users_mod.get_user(username) or {}
+        summary = players.summary_of(username) or {}
+        player = players.get(username)
+        outstanding = credit_manager.outstanding_total(username)
+        credits = summary.get("credits", player.credits)
+        rows.append({
+            "username": username,
+            "role": user.get("role", "player"),
+            "created_at": user.get("created_at"),
+            # 以磁盘存档为准：players.get() 会为登录用户创建内存占位对象，
+            # 若用 summary 判断会把"从未玩过"的账号误报成"有存档"。
+            "has_save": players.save_exists(username),
+            "credits": credits,
+            "net": summary.get("net", 0),
+            "games_played": summary.get("games_played", 0),
+            "games_won": summary.get("games_won", 0),
+            "games_pushed": summary.get("games_pushed", 0),
+            "win_rate": summary.get("win_rate", 0),
+            "outstanding": round(outstanding, 2),
+            "equity": round(credits - outstanding, 2),
+            "bankrupt": credit_manager.is_bankrupt(player),
+            "in_progress": has_active_games(username),
+        })
+    rows.sort(key=lambda r: (-r["net"], r["username"]))
+    return rows
+
+
+@bp.get("/api/admin/overview")
+@require_admin
+def api_admin_overview():
+    """管理面板顶部汇总卡片。"""
+    rows = _admin_rows()
+    return jsonify({
+        "ok": True,
+        "admin": _actor(),
+        "overview": {
+            "accounts": len(rows),
+            "admins": sum(1 for r in rows if r["role"] == "admin"),
+            "players_with_save": sum(1 for r in rows if r["has_save"]),
+            "total_credits": sum(r["credits"] for r in rows),
+            "total_outstanding": round(sum(r["outstanding"] for r in rows), 2),
+            "total_games": sum(r["games_played"] for r in rows),
+            "bankrupt": sum(1 for r in rows if r["bankrupt"]),
+            "in_progress": sum(1 for r in rows if r["in_progress"]),
+        },
+    })
+
+
+@bp.get("/api/admin/users")
+@require_admin
+def api_admin_users():
+    """全部账号 + 存档明细。"""
+    return jsonify({"ok": True, "admin": _actor(), "users": _admin_rows()})
+
+
+@bp.post("/api/admin/users/<username>/role")
+@require_admin
+@with_state_lock
+def api_admin_set_role(username):
+    """提升 / 降级：body = {"role": "admin" | "player"}。"""
+    actor = _actor()
+    target = _target_username(username)
+    if not target:
+        return jsonify({"ok": False, "error": "账号不存在"}), 404
+
+    data = request.get_json(silent=True) or {}
+    role = data.get("role")
+    if role not in ("admin", "player"):
+        return jsonify({"ok": False, "error": "role 必须是 admin 或 player"}), 400
+    if role == ("admin" if users_mod.is_admin(target) else "player"):
+        return jsonify({"ok": False, "error": f"{target} 已经是{'管理员' if role == 'admin' else '普通玩家'}"}), 400
+
+    if role == "player":
+        if target == actor:
+            return jsonify({"ok": False, "error": "不能给自己降级（请用另一个管理员账号操作）"}), 400
+        if _admin_count() <= 1:
+            return jsonify({"ok": False, "error": "系统至少需要保留一名管理员"}), 400
+
+    ok = users_mod.promote_to_admin(target) if role == "admin" else users_mod.demote_from_admin(target)
+    if not ok:
+        return jsonify({"ok": False, "error": "操作失败：账号不存在"}), 404
+    return jsonify({"ok": True, "username": target, "role": role, "users": _admin_rows()})
+
+
+@bp.post("/api/admin/users/<username>/credits")
+@require_admin
+@with_state_lock
+def api_admin_set_credits(username):
+    """调整积分：body = {"mode": "set" | "add", "amount": <整数>}。"""
+    target = _target_username(username)
+    if not target:
+        return jsonify({"ok": False, "error": "账号不存在"}), 404
+
+    data = request.get_json(silent=True) or {}
+    mode = data.get("mode", "set")
+    if mode not in ("set", "add"):
+        return jsonify({"ok": False, "error": "mode 必须是 set 或 add"}), 400
+    try:
+        amount = _num_arg("amount", None, -ADMIN_MAX_CREDITS, ADMIN_MAX_CREDITS, source=data)
+    except _BadArg as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 400
+    if amount is None:
+        return jsonify({"ok": False, "error": "请提供 amount"}), 400
+
+    player = players.get(target)
+    new_credits = amount if mode == "set" else player.credits + amount
+    if new_credits < 0:
+        return jsonify({"ok": False, "error": "积分不能为负"}), 400
+    player.credits = int(new_credits)
+    player.save()
+    return jsonify({"ok": True, "username": target, "credits": player.credits, "users": _admin_rows()})
+
+
+@bp.post("/api/admin/users/<username>/reset")
+@require_admin
+@with_state_lock
+def api_admin_reset_user(username):
+    """重置该玩家积分/统计，并清空其借款与进行中的对局。"""
+    target = _target_username(username)
+    if not target:
+        return jsonify({"ok": False, "error": "账号不存在"}), 404
+
+    player = players.get(target)
+    players.reset(player)        # 内部同时清空该玩家的借款记录
+    # 必须丢弃未结算对局：否则旧押注结算时会把派彩加进"已重置"的余额（凭空得分）
+    drop_user_games(target)
+    return jsonify({"ok": True, "username": target, "credits": player.credits, "users": _admin_rows()})
+
+
+@bp.delete("/api/admin/users/<username>/save")
+@require_admin
+@with_state_lock
+def api_admin_delete_save(username):
+    """删除玩家存档（账号保留，下次登录重新发放初始积分）。"""
+    target = _target_username(username)
+    if not target:
+        return jsonify({"ok": False, "error": "账号不存在"}), 404
+
+    removed = players.delete(target)
+    drop_user_games(target)
+    credit_manager.clear_all(target)
+    return jsonify({"ok": True, "username": target, "removed": removed, "users": _admin_rows()})
+
+
+@bp.delete("/api/admin/users/<username>")
+@require_admin
+@with_state_lock
+def api_admin_delete_user(username):
+    """删除账号（连带存档与借款）；禁止删除自己或最后一名管理员。"""
+    actor = _actor()
+    target = _target_username(username)
+    if not target:
+        return jsonify({"ok": False, "error": "账号不存在"}), 404
+    if target == actor:
+        return jsonify({"ok": False, "error": "不能删除当前登录的管理员账号"}), 400
+    if users_mod.is_admin(target) and _admin_count() <= 1:
+        return jsonify({"ok": False, "error": "系统至少需要保留一名管理员"}), 400
+
+    players.delete(target)
+    drop_user_games(target)
+    credit_manager.clear_all(target)
+    if not users_mod.delete_user(target):
+        return jsonify({"ok": False, "error": "账号不存在"}), 404
+    return jsonify({"ok": True, "username": target, "users": _admin_rows()})
+
 
 # ---------------------------------------------------------------------------
 # 内部工具
@@ -394,6 +721,7 @@ def player_brief(player) -> dict:
     """顶栏要的轻量玩家信息"""
     d = player.to_dict()
     return {
+        "username": player.pid,
         "credits": d["credits"],
         "games_played": d["games_played"],
         "games_won": d["games_won"],
@@ -401,5 +729,5 @@ def player_brief(player) -> dict:
         "net": d["net"],
         "total_wagered": d["total_wagered"],
         "total_returned": d["total_returned"],
-        "bankrupt": credit_manager.is_bankrupt("player"),
+        "bankrupt": credit_manager.is_bankrupt(player),
     }

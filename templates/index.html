@@ -16,6 +16,10 @@
 
         <div class="d-flex align-items-center gap-4 stats-bar" id="stats-bar">
             <div class="stat">
+                <span class="stat-label">玩家</span>
+                <span class="stat-value text-info" id="stat-username">--</span>
+            </div>
+            <div class="stat">
                 <span class="stat-label">积分</span>
                 <span class="stat-value text-warning" id="stat-credits">--</span>
             </div>
@@ -31,8 +35,11 @@
                 <span class="stat-label">净收益</span>
                 <span class="stat-value" id="stat-net">0</span>
             </div>
+            <button class="btn btn-sm btn-outline-info" id="btn-leaderboard" title="全服排行榜">🏆 排行榜</button>
+            <button class="btn btn-sm btn-outline-info" id="btn-admin" title="管理面板（仅管理员可见）" style="display:none">🛠️ 管理</button>
             <button class="btn btn-sm btn-outline-warning" id="btn-loan" title="虚拟借贷（仅学习娱乐）">🏦 借贷</button>
-            <button class="btn btn-sm btn-outline-danger" id="btn-reset" title="重置玩家积分与统计">重置</button>
+            <button class="btn btn-sm btn-outline-danger" id="btn-reset" title="重置本人积分与统计">重置</button>
+            <button class="btn btn-sm btn-outline-secondary" id="btn-logout" title="退出登录">🚪 登出</button>
             <span id="bankrupt-badge" class="badge text-bg-danger" style="display:none" title="资不抵债，无法下注">⚠️ 已破产</span>
         </div>
     </div>
@@ -47,7 +54,7 @@
                 <p class="text-secondary small mb-1 px-2">选择游戏</p>
             </nav>
             <footer class="sidebar-footer small text-secondary mx-2 mt-4">
-                支持自定义路由扩展；<br>数据保存在 data/player_state.json
+                局域网多人版：每位玩家独立积分/统计；<br>数据保存在 data/players/&lt;用户名&gt;.json
             </footer>
         </aside>
 
@@ -126,9 +133,28 @@
     </div>
 </div>
 
+<!-- 排行榜弹窗（全服玩家按净收益排序，由 main.js 的 openLeaderboard 填充） -->
+<div class="modal fade" id="leaderboard-modal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-lg modal-dialog-scrollable">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title">🏆 全服排行榜</h5>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="关闭"></button>
+            </div>
+            <div class="modal-body" id="leaderboard-body">
+                <div class="text-secondary small">加载中……</div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-outline-light btn-sm" id="btn-leaderboard-refresh">刷新</button>
+                <button type="button" class="btn btn-outline-light btn-sm" data-bs-dismiss="modal">关闭</button>
+            </div>
+        </div>
+    </div>
+</div>
+
 <script src="{{ url_for('static', filename='vendor/bootstrap/js/bootstrap.bundle.min.js') }}"></script>
 <script src="{{ url_for('static', filename='js/animation.js') }}?v=1"></script>
-<script src="{{ url_for('static', filename='js/main.js') }}?v=3"></script>
+<script src="{{ url_for('static', filename='js/main.js') }}?v=4"></script>
 <script src="{{ url_for('static', filename='js/games.js') }}?v=3"></script>
 <script src="{{ url_for('static', filename='js/charts.js') }}?v=1"></script>
 <script src="{{ url_for('static', filename='js/research.js') }}?v=1"></script>

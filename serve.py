@@ -39,13 +39,13 @@ def parse_args(argv=None):
 
 
 def build_banner(host, port, threads):
-    lines = ["=" * 58, "  🎰 赌场游戏模拟器 —— 生产模式 (waitress)", "=" * 58,
+    lines = ["=" * 58, "  🎰 赌场游戏模拟器 —— 生产模式 (waitress · 多用户)", "=" * 58,
              f"  监听      : {host}:{port}", f"  工作线程  : {threads}",
              f"  本机访问  : http://127.0.0.1:{port}"]
     if host not in ("127.0.0.1", "localhost"):
         if ip := _lan_ip():
             lines.append(f"  局域网访问: http://{ip}:{port}")
-        lines += ["-" * 58, "  注意：这是单人模拟器，所有访问者共用同一份积分、借贷和牌局。"]
+        lines += ["-" * 58, "  多用户模式：每位玩家需注册/登录，独立积分、借贷与牌局。"]
     return "\n".join(lines + ["=" * 58, "  按 Ctrl+C 停止", ""])
 
 
