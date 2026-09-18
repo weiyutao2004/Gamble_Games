@@ -168,6 +168,10 @@ gameRenderers.baccarat = (ctl) => {
         { val: "tie", label: "和 8:1" },
     ], (v) => { pick = v; }, "player"));
     panel.append(el("button", { class: "btn btn-warning mt-2", text: "🚀 开牌", onClick: () => runGame(ctl, { pick }) }));
+    // 多人模式入口：同一局牌面，全桌共享结果
+    panel.append(el("div", { class: "mt-2" },
+        el("button", { class: "btn btn-sm btn-outline-info", text: "👥 加入多人牌桌（与其他在线玩家同桌下注）",
+            onClick: () => switchTable("baccarat") })));
 };
 
 /* ============ 骰宝：摇盅 -> 三颗骰子逐个 -> 结果 ============ */

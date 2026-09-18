@@ -107,6 +107,8 @@ class BaseGame(ABC):
             "min_bet": self.min_bet,
             "max_bet": self.max_bet,
             "multi_step": self.multi_step,
+            "table_ready": self.table_ready,     # 前端据此在菜单里提供"多人牌桌"入口
+            "table_note": self.table_note,
             "payouts": self.payouts(),   # 各赌法说明表
             "rules": self.rules(),       # 详细规则（章节 -> 要点，前端弹窗）
         }
@@ -165,3 +167,37 @@ class BaseGame(ABC):
     def reset_session(self) -> int:
         """放弃当前未结算的多步对局；返回应退还给玩家的押注（默认不退）。"""
         return 0
+
+    # ---------------- 多人同桌（牌桌）钩子 ----------------
+    # 说明：只有"多人可同时对同一局下注"的游戏才把 table_ready 置 True，
+    # 并实现下面 5 个方法。单人模式（play/build_steps/begin/action）与牌桌模式
+    # 互不影响、可同时使用；牌桌状态机见 casino/tables.py 顶部说明。
+    table_ready = False          # 是否支持多人牌桌
+    table_note = ""              # 牌桌玩法提示（前端展示）
+
+    def table_picks(self) -> dict:
+        """牌桌可下注项 {押注键: 展示名(含赔率)}；前端据此渲染筹码与注区。"""
+        raise GameError(f"{self.name} 不支持多人同桌")
+
+    def run_round(self) -> dict:
+        """跑一局公共牌局，返回该局数据。
+
+        这是牌桌上唯一的随机数消费点：一局只调用一次，所有下注者共享结果。
+        """
+        raise GameError(f"{self.name} 不支持多人同桌")
+
+    def round_board(self, round_data: dict) -> dict:
+        """把公共牌局数据整理成"公共牌面"（前端静态渲染用，不依赖动画）。"""
+        raise GameError(f"{self.name} 不支持多人同桌")
+
+    def round_steps(self, round_data: dict) -> list:
+        """公共牌局的动画步骤（前半段：发牌/摇骰/转轮；不含任何玩家的输赢）。"""
+        raise GameError(f"{self.name} 不支持多人同桌")
+
+    def round_summary(self, round_data: dict) -> str:
+        """一句话概括该局公共结果（牌桌历史记录用），如 "闲 8 : 庄 7"。"""
+        return ""
+
+    def settle_on(self, round_data: dict, pick: str, bet: int) -> GameResult:
+        """按公共牌局结果给单个玩家结算（纯计算，不再消费随机数）。"""
+        raise GameError(f"{self.name} 不支持多人同桌")

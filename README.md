@@ -16,6 +16,7 @@
   - **破产判定**：净资产（积分 − 累计欠款）< 0 即破产，破产后禁止下注，需先还款恢复。
 - ▶️ **一键启动**：Windows 用户直接运行 `start.ps1` 即可启动并自动打开浏览器。
 - 🎬 **分步过程动画**：百家乐/骰宝/轮盘/老虎机/扑克逐张、逐项播放发牌、摇骰、转盘、转轴动画。
+- 👥 **多人牌桌（同桌下注）**：百家乐 / 骰宝 / 轮盘可开"公共桌"——一局只发一次牌，多名在线玩家**共享同一牌面**各自下注；下注窗口内可下注/改注/撤注，倒计时结束统一开牌并各自结算，座位表/在线状态/历史轮次实时可见（也可选单人模式，两者互不影响）。
 - 🔐 **多用户账号**：注册/登录后各自拥有独立积分、借贷与牌局存档（`data/players/<用户名>.json`），多人同时游戏也不会串局。
 - 🛠️ **管理面板 `/admin`**：汇总卡片 + 账号表，支持提权/降级、调分、重置、删存档/删账号；判权实时查库，改动立即生效。
 
@@ -70,12 +71,14 @@ http://127.0.0.1:5000
 
 ```bash
 python -m pip install pytest
-python -m pytest tests -v          # 68 个用例：游戏逻辑 / API 资金流 / 账号 / 多玩家隔离 / 管理员
+python -m pytest tests -v          # 88 个用例：游戏逻辑 / API 资金流 / 账号 / 多玩家隔离 / 管理员 / 多人牌桌
 node tests/frontend_smoke.mjs      # 前端冒烟（需 Node.js 18+，无需 npm 安装任何包）
+python tests/http_smoke_tables.py  # 多人牌桌真 HTTP 冒烟（waitress + 真实时钟，约 25s）
 ```
 
-前端冒烟脚本用最小 DOM/网络桩真实执行 `static/js/admin.js`，
+前端冒烟脚本用最小 DOM/网络桩真实执行 `static/js/admin.js` 与 `static/js/table.js`，
 可以捕获 `node --check` 抓不到的**作用域/嵌套错位**类问题（例如函数被误嵌进另一个函数后不再全局可见）。
+`http_smoke_tables.py` 则在真实多线程 HTTP 环境里完整走一轮牌局：两个账号同桌下注 → 自动开牌 → 各自结算 → 下一轮改注/撤注/离桌，结束后自动删除冒烟账号保持 `data/` 干净。
 
 ---
 
@@ -123,6 +126,41 @@ python app.py
 - 不能给自己降级、不能删除当前登录账号，系统始终**至少保留一名管理员**；
 - 单次调分有绝对值上限（`ADMIN_MAX_CREDITS = 1e8`），且积分不允许为负；
 - 「重置」会同时丢弃该玩家进行中的对局，避免旧押注结算时把派彩加进已重置的余额（凭空得分）。
+
+---
+
+## 多人牌桌（同桌下注）
+
+左侧菜单的「👥 多人牌桌」分组列出可同桌的游戏（百家乐 / 骰宝 / 轮盘）。同一游戏也保留单人模式，两边互不影响、可同时使用。
+
+### 玩法与资金流
+
+- 一张公共桌按固定节奏循环：**下注中（默认 15s）→ 开牌中（4s，播发牌动画）→ 结算中（6s）→ 下一轮**；
+- **一局只发一次牌**：服务端只跑一次随机源，全桌共享同一牌面/骰子/开奖号码；
+- 下注即扣款、撤注即退款；下注窗口内可反复**改注**（先退旧注再扣新注，只需补差额）；封盘后拒绝下注；
+- 结算按各人最终注额独立派彩并入统计（与单人模式口径一致：`games_played/total_wagered/...`）；
+- 离席 / 登出 / 长时间不轮询只影响"在线"标记，**已下的注仍然有效**，开牌时照常结算（与真实赌场一致）；
+- 「重置」会同时放弃牌桌上未结算的注，避免"重置后开牌再派彩"的套现；
+- 无人下注的窗口直接跳过（不发牌、不消耗随机数、不进历史）。
+
+### 实现要点
+
+- 服务端状态机在 `casino/tables.py`：`Table`（一张桌）+ `TableManager`（建桌/下注/轮询状态/推进）。`tick()` 只依赖可注入的 `now()`，测试可冻结时间确定性推进；生产由后台守护线程每 0.25s 调用一次；
+- 前端用**轮询**（约 0.8s 一次 `GET /api/tables/<tid>`）同步，无需 WebSocket/SSE，也不占 waitress 线程池；开牌阶段服务端下发一份 `steps`，各客户端本地同步播放动画；
+- 所有积分操作都在 `concurrency.state_lock` 内完成，与单人路由共用同一把锁；
+- 节奏参数在 `casino/config.py`（`TABLE_BETTING_SECONDS` / `TABLE_DEALING_SECONDS` / `TABLE_PAYOUT_SECONDS` / `TABLE_IDLE_SECONDS` 等）。
+
+### 给新游戏开牌桌
+
+在游戏类上实现 5 个"公共局"钩子并置 `table_ready = True` 即可，单人模式代码零改动：
+
+| 钩子 | 作用 |
+| --- | --- |
+| `table_picks()` | 可下注项 `{押注键: 展示名(含赔率)}`，前端据此渲染筹码 |
+| `run_round()` | 跑一局公共牌局（唯一随机数消费点） |
+| `round_board(data)` | 整理公共牌面（结算阶段静态渲染用） |
+| `round_steps(data)` | 公共动画步骤（发牌/摇骰/转轮，不含个人输赢） |
+| `round_summary(data)` / `settle_on(data, pick, bet)` | 历史摘要一句话 / 按公共结果给单个玩家结算 |
 
 ---
 
@@ -176,6 +214,7 @@ Gamblev4/
 │   ├── users.py               # ★ 账号注册表：pbkdf2 密码哈希 + 角色 + 管理员引导
 │   ├── concurrency.py         # 全局状态锁（多线程下保护资金与对局写入）
 │   ├── lending.py             # ★ 借贷模拟器 v2：多笔借贷/50%额度/部分还款/破产
+│   ├── tables.py              # ★ 多人牌桌：公共牌局状态机 + 下注/结算 + 后台推进线程
 │   ├── research/              # ★ 概率研究模块（解析期望/赌徒破产/蒙特卡洛）
 │   │   ├── __init__.py
 │   │   ├── analytic.py        # 解析计算：穷举胜率/EV/庄家优势 + 赌徒破产闭式解 + 凯利公式
@@ -204,6 +243,7 @@ Gamblev4/
 │   │   ├── animation.js       # 动画工具（发牌/摇骰/转盘/转轴）
 │   │   ├── main.js            # 菜单/状态栏/API 封装/借贷与破产 UI
 │   │   ├── games.js           # ★ 各游戏的页面渲染（按 game_id 注册）
+│   │   ├── table.js           # ★ 多人牌桌前端（轮询同步/座位表/开牌动画/下注撤注）
 │   │   ├── charts.js          # 零依赖 Canvas 图表（折线/柱状，高清适配）
 │   │   ├── research.js        # ★ 概率研究面板（优势表/蒙特卡洛/赌徒破产/21点策略/连败/凯利等6个标签页）
 │   │   └── admin.js           # ★ 管理面板脚本（汇总卡片/账号表/提权/调分/重置/删除）
@@ -217,7 +257,9 @@ Gamblev4/
     ├── test_auth.py           # 注册 / 登录 / 登出 / 未登录保护
     ├── test_isolation.py      # 多玩家隔离（串局回归）
     ├── test_admin.py          # ★ 管理员引导/权限/提权/调分/重置/删除
-    └── frontend_smoke.mjs     # ★ 前端冒烟（Node，零依赖）
+    ├── test_tables.py         # ★ 多人牌桌（冻结时间：下注/改注/撤注/开牌/结算/隔离）
+    ├── http_smoke_tables.py   # ★ 牌桌真 HTTP 冒烟（waitress + 真实时钟，手动运行）
+    └── frontend_smoke.mjs     # ★ 前端冒烟（Node，零依赖：admin.js + table.js）
 ```
 ---
 
@@ -249,6 +291,12 @@ Gamblev4/
 | POST | `/api/admin/users/<u>/reset` | ★ 重置积分统计 + 清空借款 + 丢弃进行中对局 |
 | DELETE | `/api/admin/users/<u>/save` | ★ 删除存档（保留账号，下次登录重新发放初始积分） |
 | DELETE | `/api/admin/users/<u>` | ★ 删除账号（连带存档与借款） |
+| GET  | `/api/leaderboard` | 全服排行榜（按净收益排序，含净资产与破产标记） |
+| GET  | `/api/tables` | 👥 牌桌大厅：可同桌游戏各一张公共桌（阶段/倒计时/在线数） |
+| GET  | `/api/tables/<tid>` | 👥 牌桌状态（前端 ~0.8s 轮询：阶段/座位表/我的注/开牌 steps/各家结算/历史） |
+| POST | `/api/tables/<tid>/bet` | 👥 牌桌下注 / 改注（仅下注窗口内；改注先退旧注再扣新注） |
+| POST | `/api/tables/<tid>/withdraw` | 👥 撤回本轮下注（押金原额退回） |
+| POST | `/api/tables/<tid>/leave` | 👥 离桌（已下的注仍然有效，开牌时照常结算） |
 | GET  | `/api/research/house_edge` | 各游戏下注项的解析胜率/EV/庄家优势 |
 | GET  | `/api/research/gamblers_ruin` | 赌徒破产（query: `wealth`, `goal`, `p`） |
 | GET  | `/api/research/simulate` | 蒙特卡洛模拟（query: `game`, `n`, `bet`, 可选 `kind`/`value`/`seed`） |

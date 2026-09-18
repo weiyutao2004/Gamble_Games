@@ -63,17 +63,23 @@ class Roulette(BaseGame):
         唯一随机数消费点；play() 与 build_steps() 共用，保证动画与结算一致。
         """
         self._check_bet(bet)
-        kind = options.get("kind")
-        value = options.get("value")
-        number = self.rng.randint(0, 36)
+        number = self._spin()
+        return number, self._settle_number(
+            number, options.get("kind"), options.get("value"), bet)
+
+    def _spin(self) -> int:
+        """转一次轮盘，返回开出的号码（唯一随机数消费点）。"""
+        return self.rng.randint(0, 36)
+
+    def _settle_number(self, number: int, kind, value, bet: int) -> GameResult:
+        """按已开出的号码给单个玩家结算（纯计算，不再消费随机数）。"""
         hit, multiplier = self._resolve(kind, value, number)
-        color = color_of(number)
         pick_name = self._pick_name(kind, value)
         if hit:
             message = f"开出 {self._ball(number)}，押中【{pick_name}】赔 {multiplier}:1"
-            return number, GameResult(True, bet * (1 + multiplier), bet, message, self._details(number))
+            return GameResult(True, bet * (1 + multiplier), bet, message, self._details(number))
         message = f"开出 {self._ball(number)}，押【{pick_name}】未中"
-        return number, GameResult(False, 0, bet, message, self._details(number))
+        return GameResult(False, 0, bet, message, self._details(number))
 
     def play(self, bet: int, options: dict) -> GameResult:
         _, result = self._round(bet, options)
@@ -147,3 +153,41 @@ class Roulette(BaseGame):
     @staticmethod
     def _details(number: int) -> dict:
         return {"number": number, "color": color_of(number), "red_numbers": sorted(RED_NUMBERS)}
+
+    # ---------------- 多人牌桌钩子（见 casino/tables.py） ----------------
+    # 牌桌押注键约定为 "kind:value"（如 color:red），与 _resolve 的参数一一对应，
+    # 因此押注项可以直接在桌面上当字符串键使用。
+    table_ready = True
+    table_note = "全桌押同一个开奖号码：下注窗口结束一起转轮，押中按赔率派彩。"
+
+    def table_picks(self) -> dict:
+        return {
+            "color:red": "红 1:1", "color:black": "黑 1:1",
+            "odd_even:odd": "单 1:1", "odd_even:even": "双 1:1",
+            "low_high:low": "低 1-18 1:1", "low_high:high": "高 19-36 1:1",
+            "dozen:1": "1-12 2:1", "dozen:2": "13-24 2:1", "dozen:3": "25-36 2:1",
+        }
+
+    def run_round(self) -> dict:
+        """公共牌局：转一次轮盘，全桌共享（唯一随机数消费点）。"""
+        return {"number": self._spin()}
+
+    def round_board(self, round_data: dict) -> dict:
+        number = round_data["number"]
+        return {"number": number, "color": color_of(number), "red_numbers": sorted(RED_NUMBERS)}
+
+    def round_steps(self, round_data: dict) -> list:
+        """公共动画：转盘旋转 -> 开奖号码。"""
+        board = self.round_board(round_data)
+        return [GameStep(0, "spin", {"target": board["number"], "color": board["color"]}),
+                GameStep(1, "result", {"board": board})]
+
+    def round_summary(self, round_data: dict) -> str:
+        board = self.round_board(round_data)
+        return f"开出 {COLOR_NAMES[board['color']]} {board['number']}"
+
+    def settle_on(self, round_data: dict, pick: str, bet: int) -> GameResult:
+        if pick not in self.table_picks():
+            raise GameError("无效的轮盘押注项")
+        kind, _, value = str(pick).partition(":")
+        return self._settle_number(round_data["number"], kind, value, bet)
