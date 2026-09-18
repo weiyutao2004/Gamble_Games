@@ -193,3 +193,42 @@ class Baccarat(BaseGame):
         final = self._settle_result(bet, pick, r).to_dict()
         steps.append(GameStep(len(steps), "result", final))
         return steps, final
+
+    # ---------------- 多人牌桌钩子（见 casino/tables.py） ----------------
+    table_ready = True
+    table_note = "同一局牌面供全桌下注：下注窗口结束统一开牌，押中按赔率派彩。"
+
+    def table_picks(self) -> dict:
+        return {"player": "闲 1:1", "banker": "庄 0.95:1", "tie": "和 8:1"}
+
+    def run_round(self) -> dict:
+        """公共牌局：发一次牌，全桌共享（唯一随机数消费点）。"""
+        return self._run_round()
+
+    def round_board(self, round_data: dict) -> dict:
+        r = round_data
+        return {
+            "winner": r["winner"],
+            "winner_name": self.picks[r["winner"]],
+            "player_cards": [str(c) for c in r["player_cards"]],
+            "banker_cards": [str(c) for c in r["banker_cards"]],
+            "player_total": r["player_total"],
+            "banker_total": r["banker_total"],
+            "natural": r["natural"],
+        }
+
+    def round_steps(self, round_data: dict) -> list:
+        """公共发牌动画：闲1 -> 庄1 -> 闲2 -> 庄2 -> (补牌) -> 牌面结果。"""
+        steps = [GameStep(i, "deal", {"zone": zone, "card": str(card)})
+                 for i, (zone, card) in enumerate(round_data["order"])]
+        steps.append(GameStep(len(steps), "result", {"board": self.round_board(round_data)}))
+        return steps
+
+    def round_summary(self, round_data: dict) -> str:
+        board = self.round_board(round_data)
+        return f"{board['winner_name']}胜 · 闲 {board['player_total']} : 庄 {board['banker_total']}"
+
+    def settle_on(self, round_data: dict, pick: str, bet: int) -> GameResult:
+        if pick not in self.picks:
+            raise GameError("请选择：庄(banker) / 闲(player) / 和(tie)")
+        return self._settle_result(bet, pick, round_data)

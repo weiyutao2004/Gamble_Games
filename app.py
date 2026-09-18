@@ -45,6 +45,11 @@ def create_app(rng_seed: int | None = None, bootstrap_admin: bool = True) -> Fla
     # 启动时构建游戏注册表（生产不传种子 -> 纯随机）
     build_games(seed=rng_seed)
 
+    # 多人牌桌：创建公共牌桌并启动状态机推进线程（幂等；守护线程随进程退出）
+    # 测试若需要确定性推进，可在 fixture 里 tables.manager.stop() 后手动 tick(at)。
+    from casino.tables import manager as table_manager
+    table_manager.start()
+
     app = Flask(__name__)
     app.secret_key = os.environ.get("CASINO_SECRET_KEY") or "casino-demo-secret"
     app.register_blueprint(api_bp)

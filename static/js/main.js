@@ -112,6 +112,16 @@ function buildMenu() {
             el("div", { class: "menu-item", "data-gid": g.id, text: `${emojiof(g.id)} ${g.name}`, onClick: () => switchGame(g.id) })
         );
     }
+    // 多人牌桌入口（只列出后端标记为可同桌的游戏：一局多人共享同一牌面）
+    const tableGames = GAMES.filter((g) => g.table_ready);
+    if (tableGames.length && typeof switchTable === "function") {
+        menu.append(el("p", { class: "text-secondary small mb-1 mt-2 px-2", text: "👥 多人牌桌（同桌下注）" }));
+        for (const g of tableGames) {
+            menu.append(
+                el("div", { class: "menu-item", "data-gid": "table:" + g.id, text: `👥 ${g.name} · 公共桌`, onClick: () => switchTable(g.id) })
+            );
+        }
+    }
     // 研究入口（非游戏，独立面板）
     menu.append(
         el("div", { class: "menu-item", "data-gid": "research", text: "📊 概率研究", onClick: () => openResearch() })
@@ -124,6 +134,7 @@ function emojiof(gid) {
 
 // ---------- 游戏切换 ----------
 function switchGame(gid) {
+    if (typeof stopTablePolling === "function") stopTablePolling();   // 离开牌桌时停止轮询
     currentGid = gid;
     // 高亮菜单
     document.querySelectorAll(".menu-item").forEach((n) => {

@@ -13,6 +13,11 @@
     GET  /api/stats                  -> 当前玩家积分与统计
     POST /api/reset                  -> 重置当前玩家与全部对局
     GET  /api/leaderboard            -> 全服排行榜（按净收益排序）
+    GET  /api/tables                 -> 多人牌桌大厅（可同桌的游戏各一张公共桌）
+    GET  /api/tables/<tid>           -> 牌桌状态（前端 ~0.8s 轮询：阶段/倒计时/座位/开牌步骤/结算）
+    POST /api/tables/<tid>/bet       -> 牌桌下注 / 改注（仅下注窗口内）
+    POST /api/tables/<tid>/withdraw  -> 撤回本轮下注（退款）
+    POST /api/tables/<tid>/leave     -> 离桌（已下的注仍然有效，开牌时照常结算）
 
 身份模型：
 - 登录态存 Flask session（app.secret_key 签名）；
@@ -36,6 +41,7 @@ from .. import users as users_mod
 from ..users import AuthError
 from ..lending import apply_loan, repay_loan, default_loan, credit_manager
 from ..concurrency import with_state_lock
+from ..tables import manager as table_manager, TableError
 
 bp = Blueprint("api", __name__)
 
@@ -115,6 +121,7 @@ def api_auth_logout():
     username = session.pop("username", None)
     if username:
         drop_user_games(username)          # 丢弃该玩家进行中的对局实例
+        table_manager.leave_all(username)  # 从所有牌桌离席（已下的注仍会照常结算）
     return jsonify({"ok": True})
 
 
@@ -320,6 +327,7 @@ def api_reset_all():
     player = current_player()
     players.reset(player)                 # 重置该玩家积分并清空其借款
     drop_user_games(player.pid)           # 取消其所有进行中对局（积分已重置）
+    table_manager.drop_player_bets(player.pid)   # 放弃牌桌上未结算的注（防止重置后派彩套现）
     return jsonify({"ok": True, "player": player.to_dict()})
 
 
@@ -428,6 +436,61 @@ def api_loan_default():
     player = current_player()
     result = default_loan(player)
     return jsonify(result)
+
+# ---------------------------------------------------------------------------
+# 多人牌桌（同桌下注）：一局只开一次牌，全桌共享结果
+# 前端按 ~0.8s 轮询 /api/tables/<tid> 同步（阶段/倒计时/座位/开牌步骤/各家结算）
+# ---------------------------------------------------------------------------
+@bp.get("/api/tables")
+@require_login
+def api_tables():
+    """牌桌大厅：支持同桌的游戏各有一张公共桌。"""
+    return jsonify({"ok": True, "tables": table_manager.lobby()})
+
+
+@bp.get("/api/tables/<tid>")
+@require_login
+def api_table_state(tid):
+    """牌桌状态（轮询入口）：同时把当前玩家标记为在线。"""
+    try:
+        return jsonify(table_manager.state(tid, session["username"]))
+    except TableError as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 404
+
+
+@bp.post("/api/tables/<tid>/bet")
+@require_login
+def api_table_bet(tid):
+    """牌桌下注 / 改注（仅下注窗口内；改注只需补差额）。"""
+    data = request.get_json(silent=True) or {}
+    username = session["username"]
+    try:
+        table_manager.place_bet(tid, username, data.get("pick"), data.get("bet"))
+    except (TableError, GameError) as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 400
+    return jsonify({"player": player_brief(current_player()), **table_manager.state(tid, username)})
+
+
+@bp.post("/api/tables/<tid>/withdraw")
+@require_login
+def api_table_withdraw(tid):
+    """撤回本轮下注（押金原额退回）。"""
+    username = session["username"]
+    try:
+        refund = table_manager.withdraw_bet(tid, username)
+    except (TableError, GameError) as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 400
+    return jsonify({"refund": refund, "player": player_brief(current_player()),
+                    **table_manager.state(tid, username)})
+
+
+@bp.post("/api/tables/<tid>/leave")
+@require_login
+def api_table_leave(tid):
+    """离桌：从在线名单移除；已下的注仍然有效，开牌时照常结算。"""
+    table_manager.leave(tid, session["username"])
+    return jsonify({"ok": True})
+
 
 # ---------------------------------------------------------------------------
 # 管理员：玩家管理（列表 / 提权降级 / 调分 / 重置 / 删存档 / 删账号）

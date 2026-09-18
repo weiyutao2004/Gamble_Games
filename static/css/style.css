@@ -358,3 +358,22 @@ body {
 /* 结果小字行 */
 .mini-row { padding: 0.15rem 0; font-weight: 600; }
 .result-banner { margin-top: 0.6rem; }
+
+/* ============================================================
+   多人牌桌（同桌下注）
+   ============================================================ */
+.table-panel { border-left: 3px solid var(--casino-gold); }
+.table-phase { display: flex; flex-direction: column; gap: 6px; }
+.phase-progress { height: 8px; border-radius: 6px; background: #1b2027; border: 1px solid #2b3341; overflow: hidden; }
+.phase-fill { height: 100%; width: 0%; background: linear-gradient(90deg, #ffd34d, #ff8c42); transition: width 0.1s linear; }
+.table-board { padding: 12px; border: 1px dashed #39414f; border-radius: 10px; background: #141920; }
+.table-summary { white-space: pre-wrap; }
+.table-mine { display: inline-block; min-width: 190px; }
+.seat-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 6px; }
+.seat { display: flex; align-items: center; gap: 6px; padding: 5px 8px; border: 1px solid #2b3341; border-radius: 8px; background: #171d26; }
+.seat.seat-mine { border-color: var(--casino-gold); }
+.seat-dot { width: 8px; height: 8px; border-radius: 50%; background: #4a5568; flex: none; }
+.seat-dot.online { background: #2ecc71; box-shadow: 0 0 6px #2ecc71; }
+.seat-name { font-weight: 600; }
+.seat-bet { margin-left: auto; font-size: 0.85rem; color: #ffd34d; }
+.table-history .history-row { padding: 0.1rem 0; }

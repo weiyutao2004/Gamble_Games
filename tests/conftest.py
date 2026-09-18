@@ -96,6 +96,30 @@ def admin_client(app, admin_credentials):
     return c
 
 
+@pytest.fixture
+def frozen_tables(app, monkeypatch):
+    """牌桌时间冻结：停掉后台推进线程，改为测试显式调用 tables.manager.tick() 推进。
+
+    为什么要冻结：牌桌状态机是按真实时间自动推进的（15s 下注窗口 -> 开牌 -> 结算），
+    测试里等 15 秒显然不可接受。这里把 tables.now() 换成受控时钟，并用该时钟重建牌桌
+    （保证 deadline 基于冻结时间），之后测试只要 clock["t"] += X; tables.manager.tick()
+    就能确定性地走完 下注 -> 开牌 -> 结算 -> 下一轮 的全过程。
+
+    用法：
+        def test_x(client, frozen_tables):
+            ...下注...
+            frozen_tables["t"] += 15      # 下注窗口结束
+            tables.manager.tick()
+    """
+    from casino import tables
+    clock = {"t": 1_000.0}
+    monkeypatch.setattr(tables, "now", lambda: clock["t"])
+    tables.manager.stop()                  # 关掉真实时钟的后台推进线程
+    tables.manager.reset_for_testing()     # 用冻结时钟重建牌桌
+    tables.manager.ensure_tables()
+    return clock
+
+
 def _play(client, gid, bet, options=None):
     """下注辅助：POST 一次性游戏/发牌，返回 (resp, json)"""
     resp = client.post(f"/api/games/{gid}/play",

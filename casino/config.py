@@ -27,7 +27,7 @@ LOAN_DATA_FILE = PROJECT_ROOT / "data" / "loans.json"
 # 引导管理员账号（应用启动时由 app.create_app 调用 users.ensure_admin_user 创建/校正）
 # 可用环境变量覆盖：CASINO_ADMIN_USER（默认 admin）、CASINO_ADMIN_PASS（默认 Admin@2024）
 DEFAULT_ADMIN_USERNAME = "admin"
-DEFAULT_ADMIN_PASSWORD = "Admin@2024"
+DEFAULT_ADMIN_PASSWORD = "administrator@2024"
 # 启动时是否强制把管理员密码重置为上述配置值（False=已存在的管理员保留其当前密码）
 ADMIN_RESET_PASSWORD_ON_START = False
 
@@ -37,3 +37,14 @@ DEFAULT_MAX_BET = None
 
 # 百家乐庄家抽水比例（5% 佣金）
 BACCARAT_COMMISSION = 0.05
+
+# ---------------------------------------------------------------------------
+# 多人牌桌（同桌下注）节奏参数
+# 一张公共牌桌按固定节奏循环：下注窗口 -> 开牌(播放动画) -> 结算展示 -> 下一轮
+# ---------------------------------------------------------------------------
+TABLE_BETTING_SECONDS = 20      # 下注窗口时长（此期间可下注/改注/撤注）
+TABLE_DEALING_SECONDS = 6       # 开牌动画时长（前端播放 steps 的时长）
+TABLE_PAYOUT_SECONDS = 6        # 结算展示时长（之后自动开下一轮）
+TABLE_TICK_SECONDS = 0.25       # 后台推进线程的轮询间隔
+TABLE_IDLE_SECONDS = 30.0       # 多久没轮询算离线（离线玩家的未结算注照常结算）
+TABLE_HISTORY_LIMIT = 10        # 牌桌保留的历史轮次条数
