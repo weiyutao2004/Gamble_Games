@@ -544,7 +544,7 @@ gameRenderers.videopoker = (ctl) => {
     restoreActiveGame();
 };
 
-/* ============ 赌场德州：底注发牌 -> 看翻牌 -> 跟注/弃牌 -> 摊牌 ============ */
+/* ====== 终极德州：底注+盲注开局 -> 三条街择机下注（4x/3x -> 2x -> 1x）-> 摊牌 ====== */
 gameRenderers.holdem = (ctl) => {
     const panel = el("div", { class: "game-panel" },
         el("h3", { class: "game-title", text: `♠ ${ctl.game.name}` }),
@@ -553,13 +553,17 @@ gameRenderers.holdem = (ctl) => {
             ruleButton(ctl.game)),
         el("p", { class: "payout-list mb-0", text: "赔率：" + (ctl.game.payouts || []).map(([n, o]) => `${n} ${o}`).join(" · ") }),
         el("div", { class: "bet-row mt-2" },
-            el("label", { class: "mb-0 me-2", text: "底注积分" }),
+            el("label", { class: "mb-0 me-2", text: "底注" }),
             ctl.bet = el("input", { type: "number", value: "100", min: ctl.game.min_bet, step: "10" }),
-            ctl.dealBtn = el("button", { class: "btn btn-warning", text: "🃏 发牌", onClick: doDeal })),
-        el("div", { class: "small text-secondary mt-1",
-            text: "提示：跟注要再押 2 倍底注，一局最多投入 3 倍底注。" }));
+            el("label", { class: "mb-0 ms-3 me-2", text: "三条边注" }),
+            ctl.trips = el("input", { type: "number", value: "0", min: "0", step: "10", style: "max-width:110px" }),
+            ctl.dealBtn = el("button", { class: "btn btn-warning ms-2", text: "🃏 发牌", onClick: doDeal })),
+        ctl.betHint = el("div", { class: "small text-secondary mt-1" }));
 
-    // 三个牌区：庄家（暗牌）/ 公共牌 / 玩家
+    updateHint();
+    ctl.bet.addEventListener("input", updateHint);
+    ctl.trips.addEventListener("input", updateHint);
+
     ctl.dealerZone = el("div", { class: "cards min-height" });
     ctl.boardZone = el("div", { class: "cards min-height" });
     ctl.playerZone = el("div", { class: "cards min-height" });
@@ -568,7 +572,6 @@ gameRenderers.holdem = (ctl) => {
     ctl.resultArea = ctl.tableBox;
     ctl.container.append(panel);
 
-    // steps 处理器：按 zone 把牌发进对应牌区
     ctl.stepHandlers = {
         deal: (c, d) => {
             const zone = d.zone === "player" ? c.playerZone
@@ -576,6 +579,15 @@ gameRenderers.holdem = (ctl) => {
             return dealCardInto(zone, d.card, d.hidden);
         },
     };
+
+    // 开局就要扣 底注+盲注(+三条)，翻牌前下 4 倍的话总投入是 6 倍底注，先说清楚
+    function updateHint() {
+        const a = parseInt(ctl.bet.value, 10) || 0;
+        const t = parseInt(ctl.trips.value, 10) || 0;
+        ctl.betHint.textContent =
+            `开局扣 ${a * 2 + t}（底注 ${a} + 盲注 ${a}${t ? ` + 三条 ${t}` : ""}）` +
+            ` · 翻牌前下 4 倍则本局最多投入 ${a * 6 + t}`;
+    }
 
     async function request(url, body) {
         const resp = await ctl.Api.post(url, body);
@@ -586,73 +598,100 @@ gameRenderers.holdem = (ctl) => {
 
     async function doDeal() {
         const bet = parseInt(ctl.bet.value, 10);
+        const trips = parseInt(ctl.trips.value, 10) || 0;
         if (!bet || bet <= 0) { ctl.showToast("请输入有效底注金额", "error"); return; }
         ctl.dealerZone.innerHTML = "";
         ctl.boardZone.innerHTML = "";
         ctl.playerZone.innerHTML = "";
         ctl.tableBox.innerHTML = "";
-        const resp = await request("/api/games/holdem/play", { bet, options: {} });
+        const resp = await request("/api/games/holdem/play", { bet, options: { trips } });
         if (!resp) return;
         await playSteps(ctl, resp.steps);
         renderState(resp.data);
     }
 
-    async function doAct(action) {
-        const resp = await request("/api/games/holdem/action", { action, options: {} });
+    async function doAct(action, mult) {
+        const options = action === "play" ? { mult } : {};
+        const resp = await request("/api/games/holdem/action", { action, options });
         if (!resp) return;
         await playSteps(ctl, resp.steps);
         renderState(resp.data);
+    }
+
+    const STAGE_TEXT = {
+        preflop: "第 1 条街 · 翻牌前（还没有公共牌）",
+        flop: "第 2 条街 · 翻牌后（3 张公共牌）",
+        river: "第 3 条街 · 河牌后（5 张公共牌，最后机会）",
+    };
+
+    function betAreas(state) {
+        const bits = [`底注 ${state.ante}`, `盲注 ${state.blind}`];
+        if (state.trips) bits.push(`三条 ${state.trips}`);
+        if (state.play_bet) bits.push(`下注 ${state.play_bet}（${state.play_mult}×）`);
+        return bits.join(" · ") + ` ｜ 已投入 ${state.total_bet}`;
     }
 
     function renderState(state) {
         if (ctl.dealBtn) ctl.dealBtn.style.display = state.settled ? "inline-block" : "none";
 
-        // 摊牌后把参与最终牌型的 5 张高亮出来，让玩家看懂自己赢在哪
         const bestSet = new Set(state.player.best || []);
         ctl.playerZone.innerHTML = "";
         state.player.cards.forEach((c) => {
             const elm = dealCardInto(ctl.playerZone, c, false);
             if (state.settled && bestSet.has(c)) elm.classList.add("in-best-hand");
         });
-
         ctl.boardZone.innerHTML = "";
         state.board.cards.forEach((c) => {
             const elm = dealCardInto(ctl.boardZone, c, false);
             if (state.settled && bestSet.has(c)) elm.classList.add("in-best-hand");
         });
-
         ctl.dealerZone.innerHTML = "";
         state.dealer.cards.forEach((c) => dealCardInto(ctl.dealerZone, c, !state.settled));
 
         const box = el("div", { class: "mt-2" });
+        box.append(el("div", { class: "small text-secondary", text: betAreas(state) }));
+
         if (state.settled) {
             box.append(resultBanner(state));
             const bits = [];
             if (state.player.name) bits.push(`你：${state.player.name}`);
             if (state.dealer.name) bits.push(`庄家：${state.dealer.name}`);
-            if (state.qualified === false) bits.push("庄家不合格（跟注退还）");
-            if (state.ante_mult) bits.push(`底注 ${state.ante_mult}:1（${state.ante_tier}）`);
+            if (state.qualified === false) bits.push("庄家不合格（底注退还）");
+            if (state.blind_label) bits.push(`盲注：${state.blind_label}`);
+            if (state.trips_label) bits.push(`三条：${state.trips_label}`);
             if (bits.length) box.append(el("div", { class: "small text-secondary mt-1", text: bits.join(" · ") }));
         } else {
-            const row = el("div", { class: "bj-controls" },
-                el("button", { class: "btn btn-outline-warning",
-                    text: `跟注 Call（+${state.call_bet}）`, onClick: () => doAct("call") }),
-                el("button", { class: "btn btn-outline-light",
-                    text: "弃牌 Fold", onClick: () => doAct("fold") }));
+            box.append(el("div", { class: "hand-label mt-2", text: STAGE_TEXT[state.stage] || "" }));
+            const row = el("div", { class: "bj-controls" });
+            (state.bet_options || []).forEach((opt, i) => {
+                row.append(el("button", {
+                    class: i === 0 ? "btn btn-warning" : "btn btn-outline-warning",
+                    text: `${opt.mult}× 下注（+${opt.amount}）`,
+                    onClick: () => doAct("play", opt.mult),
+                }));
+            });
+            if (state.can_check) {
+                row.append(el("button", { class: "btn btn-outline-light", text: "过牌 Check", onClick: () => doAct("check") }));
+            }
+            if (state.can_fold) {
+                row.append(el("button", { class: "btn btn-outline-danger", text: "弃牌 Fold", onClick: () => doAct("fold") }));
+            }
             box.append(row);
+            if (state.can_check) {
+                box.append(el("div", { class: "small text-secondary mt-1",
+                    text: "过牌不花钱，但下一条街的下注倍数会变小——手牌够强就该早下重注。" }));
+            }
             if (state.events && state.events.length) {
                 box.append(el("div", { class: "bj-events", text: state.events.join(" · ") }));
             }
         }
 
-        // 标签按实际牌数/是否摊牌来写：弃牌时公共牌停在 3 张、庄家也不亮牌
-        const boardCount = state.board.cards.length;
         const dealerLabel = state.dealer.name
             ? `庄家（${state.dealer.name}）`
-            : (state.settled ? "庄家（未摊牌）" : "庄家（暗牌，跟注后摊牌）");
-        const boardLabel = boardCount >= 5
-            ? "公共牌（5 张）"
-            : `公共牌 · 翻牌（${boardCount} 张）`;
+            : (state.settled ? "庄家（未摊牌）" : "庄家（暗牌）");
+        const n = state.board.cards.length;
+        const boardLabel = n === 0 ? "公共牌（翻牌前还没发）"
+            : n === 3 ? "公共牌 · 翻牌（3 张）" : "公共牌（5 张）";
 
         ctl.tableBox.innerHTML = "";
         ctl.tableBox.append(

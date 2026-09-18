@@ -198,7 +198,7 @@ def api_play(gid):
     if credit_manager.is_bankrupt(player):
         return jsonify({"ok": False, "error": "您已资不抵债（破产），请先在【借贷】中偿还部分欠款后再下注"}), 400
 
-    deducted = False
+    deducted = 0                      # 本次实际扣下的总额（含开局附加注区）
     try:
         try:
             bet = int(bet)
@@ -208,9 +208,16 @@ def api_play(gid):
             raise GameError("余额不足")
         if not player.deduct(bet):
             raise GameError("余额不足")
-        deducted = True
+        deducted = bet
 
         if game.multi_step:
+            # 有些玩法开局就有多个注区（如终极德州的盲注 + 三条边注），
+            # 具体补扣多少由游戏自己通过 extra_on_begin 决定。
+            extra = int(game.extra_on_begin(bet, options) or 0)
+            if extra > 0:
+                if not player.deduct(extra):
+                    raise GameError(f"余额不足：本局开局共需 {bet + extra} 积分")
+                deducted += extra
             state = game.begin(bet, options)
             # 黑杰克开局直接拿到天然 Blackjack 时 begin 即结算
             if state.get("settled"):
@@ -230,8 +237,8 @@ def api_play(gid):
         steps_out = state.get("_steps", state.get("steps", []))
         return jsonify({"ok": True, "steps": steps_out, "data": state, "player": player_brief(player)})
     except (GameError, ValueError, TypeError) as exc:
-        if deducted:                  # 仅当确实扣过款时才归还
-            player.credit(bet)
+        if deducted:                  # 把本次真正扣下的全部退回（含附加注区）
+            player.credit(deducted)
         player.save()
         return jsonify({"ok": False, "error": str(exc)}), 400
 # ---------------------------------------------------------------------------

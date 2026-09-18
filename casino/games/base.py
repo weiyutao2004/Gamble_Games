@@ -164,6 +164,15 @@ class BaseGame(ABC):
         """多步游戏的后续动作（hit/stand/double），返回更新后的状态 dict。"""
         raise GameError(f"{self.name} 不支持多步动作")
 
+    def extra_on_begin(self, bet: int, options: dict) -> int:
+        """开局时除下注额(bet)外还要**额外**扣多少（0 表示不额外扣）。
+
+        路由层只认识"一个下注额"，但有些玩法开局就有多个注区。
+        例：终极德州的盲注（与底注等额）与可选的三条边注。
+        扣款失败或 begin 抛错时，路由层会把这部分一并退回。
+        """
+        return 0
+
     def extra_stake(self, action: str, options: dict) -> int:
         """该动作需要**额外**投入多少积分（0 表示不追加）。
 
