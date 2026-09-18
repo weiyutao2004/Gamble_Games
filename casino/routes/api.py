@@ -254,14 +254,13 @@ def api_action(gid):
     player = current_player()
 
     try:
-        # double 会再投入一倍，先校验余额并暂扣
+        # 有些动作要追加投入（黑杰克 double 加 1 倍、赌场德州 call 加 2 倍）。
+        # 具体加多少由游戏自己通过 extra_stake 决定，路由层不认识动作名。
         extra_deducted = 0
-        if str(action).lower() == "double":
-            if getattr(game, "session", None) is None:
-                raise GameError("本局已结束，请重新发牌")
-            extra = game.session["bet"]
+        extra = int(game.extra_stake(action, options) or 0)
+        if extra > 0:
             if not player.deduct(extra):
-                raise GameError("积分不足，无法双倍下注")
+                raise GameError(f"积分不足，本次追加需要 {extra} 积分")
             extra_deducted = extra    # 仅当真正扣款成功后记录，避免误退回送分
 
         state = game.action(action, options, credits=player.credits)

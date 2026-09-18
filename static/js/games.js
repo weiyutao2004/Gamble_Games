@@ -543,3 +543,133 @@ gameRenderers.videopoker = (ctl) => {
     }
     restoreActiveGame();
 };
+
+/* ============ 赌场德州：底注发牌 -> 看翻牌 -> 跟注/弃牌 -> 摊牌 ============ */
+gameRenderers.holdem = (ctl) => {
+    const panel = el("div", { class: "game-panel" },
+        el("h3", { class: "game-title", text: `♠ ${ctl.game.name}` }),
+        el("div", { class: "d-flex align-items-center justify-content-between gap-2 flex-wrap" },
+            el("p", { class: "game-desc text-secondary mb-0", text: ctl.game.description }),
+            ruleButton(ctl.game)),
+        el("p", { class: "payout-list mb-0", text: "赔率：" + (ctl.game.payouts || []).map(([n, o]) => `${n} ${o}`).join(" · ") }),
+        el("div", { class: "bet-row mt-2" },
+            el("label", { class: "mb-0 me-2", text: "底注积分" }),
+            ctl.bet = el("input", { type: "number", value: "100", min: ctl.game.min_bet, step: "10" }),
+            ctl.dealBtn = el("button", { class: "btn btn-warning", text: "🃏 发牌", onClick: doDeal })),
+        el("div", { class: "small text-secondary mt-1",
+            text: "提示：跟注要再押 2 倍底注，一局最多投入 3 倍底注。" }));
+
+    // 三个牌区：庄家（暗牌）/ 公共牌 / 玩家
+    ctl.dealerZone = el("div", { class: "cards min-height" });
+    ctl.boardZone = el("div", { class: "cards min-height" });
+    ctl.playerZone = el("div", { class: "cards min-height" });
+    ctl.tableBox = el("div", { class: "mt-2" });
+    panel.append(ctl.tableBox);
+    ctl.resultArea = ctl.tableBox;
+    ctl.container.append(panel);
+
+    // steps 处理器：按 zone 把牌发进对应牌区
+    ctl.stepHandlers = {
+        deal: (c, d) => {
+            const zone = d.zone === "player" ? c.playerZone
+                : d.zone === "board" ? c.boardZone : c.dealerZone;
+            return dealCardInto(zone, d.card, d.hidden);
+        },
+    };
+
+    async function request(url, body) {
+        const resp = await ctl.Api.post(url, body);
+        await ctl.refreshStats();
+        if (!resp.ok) { ctl.showToast(resp.error || "操作失败", "error"); return null; }
+        return resp;
+    }
+
+    async function doDeal() {
+        const bet = parseInt(ctl.bet.value, 10);
+        if (!bet || bet <= 0) { ctl.showToast("请输入有效底注金额", "error"); return; }
+        ctl.dealerZone.innerHTML = "";
+        ctl.boardZone.innerHTML = "";
+        ctl.playerZone.innerHTML = "";
+        ctl.tableBox.innerHTML = "";
+        const resp = await request("/api/games/holdem/play", { bet, options: {} });
+        if (!resp) return;
+        await playSteps(ctl, resp.steps);
+        renderState(resp.data);
+    }
+
+    async function doAct(action) {
+        const resp = await request("/api/games/holdem/action", { action, options: {} });
+        if (!resp) return;
+        await playSteps(ctl, resp.steps);
+        renderState(resp.data);
+    }
+
+    function renderState(state) {
+        if (ctl.dealBtn) ctl.dealBtn.style.display = state.settled ? "inline-block" : "none";
+
+        // 摊牌后把参与最终牌型的 5 张高亮出来，让玩家看懂自己赢在哪
+        const bestSet = new Set(state.player.best || []);
+        ctl.playerZone.innerHTML = "";
+        state.player.cards.forEach((c) => {
+            const elm = dealCardInto(ctl.playerZone, c, false);
+            if (state.settled && bestSet.has(c)) elm.classList.add("in-best-hand");
+        });
+
+        ctl.boardZone.innerHTML = "";
+        state.board.cards.forEach((c) => {
+            const elm = dealCardInto(ctl.boardZone, c, false);
+            if (state.settled && bestSet.has(c)) elm.classList.add("in-best-hand");
+        });
+
+        ctl.dealerZone.innerHTML = "";
+        state.dealer.cards.forEach((c) => dealCardInto(ctl.dealerZone, c, !state.settled));
+
+        const box = el("div", { class: "mt-2" });
+        if (state.settled) {
+            box.append(resultBanner(state));
+            const bits = [];
+            if (state.player.name) bits.push(`你：${state.player.name}`);
+            if (state.dealer.name) bits.push(`庄家：${state.dealer.name}`);
+            if (state.qualified === false) bits.push("庄家不合格（跟注退还）");
+            if (state.ante_mult) bits.push(`底注 ${state.ante_mult}:1（${state.ante_tier}）`);
+            if (bits.length) box.append(el("div", { class: "small text-secondary mt-1", text: bits.join(" · ") }));
+        } else {
+            const row = el("div", { class: "bj-controls" },
+                el("button", { class: "btn btn-outline-warning",
+                    text: `跟注 Call（+${state.call_bet}）`, onClick: () => doAct("call") }),
+                el("button", { class: "btn btn-outline-light",
+                    text: "弃牌 Fold", onClick: () => doAct("fold") }));
+            box.append(row);
+            if (state.events && state.events.length) {
+                box.append(el("div", { class: "bj-events", text: state.events.join(" · ") }));
+            }
+        }
+
+        // 标签按实际牌数/是否摊牌来写：弃牌时公共牌停在 3 张、庄家也不亮牌
+        const boardCount = state.board.cards.length;
+        const dealerLabel = state.dealer.name
+            ? `庄家（${state.dealer.name}）`
+            : (state.settled ? "庄家（未摊牌）" : "庄家（暗牌，跟注后摊牌）");
+        const boardLabel = boardCount >= 5
+            ? "公共牌（5 张）"
+            : `公共牌 · 翻牌（${boardCount} 张）`;
+
+        ctl.tableBox.innerHTML = "";
+        ctl.tableBox.append(
+            el("div", { class: "hand-label", text: dealerLabel }), ctl.dealerZone,
+            el("div", { class: "hand-label", text: boardLabel }), ctl.boardZone,
+            el("div", { class: "hand-label", text: "你的底牌" + (state.player.name ? `（${state.player.name}）` : "") }), ctl.playerZone,
+            box);
+    }
+
+    async function restoreActiveGame() {
+        try {
+            const r = await ctl.Api.get("/api/games/holdem/state");
+            if (r && r.active && r.data) {
+                ctl.tableBox.innerHTML = "";
+                renderState(r.data);
+            }
+        } catch (e) { }
+    }
+    restoreActiveGame();
+};

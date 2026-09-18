@@ -88,6 +88,14 @@ class Blackjack(BaseGame):
         return state
 
     # ---------------- 后续动作（action） ----------------
+    def extra_stake(self, action: str, options: dict) -> int:
+        """双倍下注需要路由层再扣 1 倍原注。见 base.BaseGame.extra_stake。"""
+        if str(action).lower() == "double":
+            if self.session is None:
+                raise GameError("本局已结束，请重新发牌")
+            return self.session["bet"]
+        return 0
+
     def action(self, action: str, options: dict, credits: int = 0) -> dict:
         if self.session is None:
             raise GameError("本局已结束，请先下注并重新发牌")

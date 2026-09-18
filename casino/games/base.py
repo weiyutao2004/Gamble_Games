@@ -164,6 +164,17 @@ class BaseGame(ABC):
         """多步游戏的后续动作（hit/stand/double），返回更新后的状态 dict。"""
         raise GameError(f"{self.name} 不支持多步动作")
 
+    def extra_stake(self, action: str, options: dict) -> int:
+        """该动作需要**额外**投入多少积分（0 表示不追加）。
+
+        路由层在调用 action() 之前先按这个数额扣款，扣不动就直接报错，
+        动作抛错时也由路由层原样退回。这样"哪个动作要加注、加多少"由各游戏
+        自己说了算，路由层不必知道 double / call 这些游戏专属的动作名。
+
+        例：二十一点的 double 追加 1 倍原注；赌场德州的 call 追加 2 倍底注。
+        """
+        return 0
+
     def reset_session(self) -> int:
         """放弃当前未结算的多步对局；返回应退还给玩家的押注（默认不退）。"""
         return 0

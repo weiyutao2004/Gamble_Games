@@ -30,7 +30,7 @@ def test_games_menu(client):
     data = client.get("/api/games").get_json()
     assert data["ok"] is True
     gids = {g["id"] for g in data["games"]}
-    assert gids == {"baccarat", "sicbo", "blackjack", "roulette", "poker", "slots", "videopoker"}
+    assert gids == {"baccarat", "sicbo", "blackjack", "roulette", "poker", "slots", "videopoker", "holdem"}
     for g in data["games"]:
         assert g["name"] and g["min_bet"] > 0
 

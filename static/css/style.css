@@ -175,6 +175,11 @@ body {
     transform: translateY(-4px);
     cursor: pointer;
 }
+/* 赌场德州：摊牌后高亮参与最终牌型的那 5 张，让玩家看懂赢在哪 */
+.p-card.in-best-hand {
+    box-shadow: 0 0 0 3px #47c27b, 0 3px 6px rgba(0, 0, 0, 0.4);
+    transform: translateY(-3px);
+}
 .p-card.holdable { cursor: pointer; }
 .p-card.holdable:hover { box-shadow: 0 0 0 2px #8a93a6, 0 3px 6px rgba(0, 0, 0, 0.4); }
 .vp-hold-badge {

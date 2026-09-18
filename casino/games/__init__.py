@@ -15,6 +15,7 @@ import threading
 
 from .baccarat import Baccarat
 from .blackjack import Blackjack
+from .holdem import CasinoHoldem
 from .poker import Poker
 from .roulette import Roulette
 from .sicbo import SicBo
@@ -31,6 +32,7 @@ GAME_CLASSES = [
     Poker,
     Slots,
     VideoPoker,
+    CasinoHoldem,
 ]
 
 _prototypes = None            # gid -> 原型实例（元信息 + seed 模板）
