@@ -11,18 +11,35 @@
     POST /api/games/<gid>/action     -> 多步游戏动作：hit / stand / double
     POST /api/games/<gid>/reset      -> 放弃多步对局，退还押注
     GET  /api/stats                  -> 当前玩家积分与统计
-    POST /api/reset                  -> 重置当前玩家与全部对局
-    GET  /api/leaderboard            -> 全服排行榜（按净收益排序）
+    POST /api/reset                  -> 重置当前玩家与全部对局（仅管理员及以上；普通玩家不可自助重置）
+    GET  /api/leaderboard            -> 全服排行榜（按净收益排序；有未归还注资的玩家整体后置）
+    POST /api/loan/repay-injection   -> 归还赌场注资（注资=超管出资，须归还）
     GET  /api/tables                 -> 多人牌桌大厅（可同桌的游戏各一张公共桌）
     GET  /api/tables/<tid>           -> 牌桌状态（前端 ~0.8s 轮询：阶段/倒计时/座位/开牌步骤/结算）
     POST /api/tables/<tid>/bet       -> 牌桌下注 / 改注（仅下注窗口内）
     POST /api/tables/<tid>/withdraw  -> 撤回本轮下注（退款）
     POST /api/tables/<tid>/leave     -> 离桌（已下的注仍然有效，开牌时照常结算）
+    GET  /api/rooms                  -> 德州扑克多人对战房间大厅
+    GET  /api/rooms/<rid>            -> 房间状态（前端 ~0.8s 轮询：阶段/底池/座位/行动倒计时）
+    POST /api/rooms/<rid>/sit        -> 买入入座（积分 -> 筹码栈）
+    POST /api/rooms/<rid>/leave      -> 离桌（兑现筹码回积分）
+    POST /api/rooms/<rid>/act        -> 行动：fold / check / call / bet / raise / allin
 
 身份模型：
 - 登录态存 Flask session（app.secret_key 签名）；
 - 游戏/统计/借贷路由一律 require_login，玩家由 session 用户名从 PlayerStore 取得；
 - 多步对局状态存于玩家专属游戏实例（games.get_game），玩家之间互不干扰。
+
+角色（三级，权限递增）：
+- player    普通玩家：玩游戏、借贷、归还注资；**不能**自助重置；
+- admin     管理员：管理面板（提权/降级、重置、删存档、删账号），**没有**调分/注资权限；
+- superadmin 超级管理员（赌场开设者）：持有赌场账户（初始 0、可为负，记录赌场盈亏），
+            唯一有权「注资」的角色——注资是真实资金转移且必须归还（见 casino/house.py）。
+
+赌场账本口径（casino/house.py）：
+- 每局结算把玩家净收益反向计入赌场账户；注资 / 归还注资同样过账；
+- 注册发放的初始积分、管理员「重置」补足的积分、虚拟借贷的放款与还款都**不记账**
+  （属于“系统赠币”与独立的虚拟银行，不是赌场盈亏）。
 
 资金流约定（所有游戏统一）：
 1. 请求到达时先从玩家余额扣除下注额；
@@ -38,10 +55,13 @@ from ..games import get_game, drop_user_games, has_active_games
 from ..games.base import GameError
 from ..store import players
 from .. import users as users_mod
+from .. import house as house_mod
 from ..users import AuthError
-from ..lending import apply_loan, repay_loan, default_loan, credit_manager
+from ..lending import (apply_loan, repay_loan, default_loan,
+                       inject_credits, repay_injection, credit_manager)
 from ..concurrency import with_state_lock
 from ..tables import manager as table_manager, TableError
+from ..rooms import manager as room_manager, RoomError
 
 bp = Blueprint("api", __name__)
 
@@ -60,9 +80,9 @@ def require_login(fn):
 
 
 def require_admin(fn):
-    """管理员专属接口：401=未登录，403=已登录但不是管理员。
+    """管理接口：401=未登录，403=已登录但不是管理员及以上。
 
-    注意：管理员身份**实时查库**（users.is_admin），不使用 session["role"]。
+    注意：管理员身份**实时查库**（users.is_admin_or_above），不使用 session["role"]。
     session 里的 role 在"提权/降级"后不会自动更新，若判权用 session 会出现
     「刚被降级的人仍能管理」或「刚被提权的人用不了」的窗口期。
     """
@@ -71,10 +91,33 @@ def require_admin(fn):
         username = session.get("username")
         if not username:
             return jsonify({"ok": False, "error": "请先登录", "auth": False}), 401
-        if not users_mod.is_admin(username):
+        if not users_mod.is_admin_or_above(username):
             return jsonify({"ok": False, "error": "需要管理员权限"}), 403
         return fn(*args, **kwargs)
     return wrapper
+
+
+def require_super_admin(fn):
+    """超级管理员（赌场开设者）专属接口：401=未登录，403=不是超级管理员。
+
+    目前只有「注资」使用该权限：注资会动用赌场账户余额，普通管理员无权操作。
+    """
+    @wraps(fn)
+    def wrapper(*args, **kwargs):
+        username = session.get("username")
+        if not username:
+            return jsonify({"ok": False, "error": "请先登录", "auth": False}), 401
+        if not users_mod.is_super_admin(username):
+            return jsonify({"ok": False, "error": "需要超级管理员（赌场开设者）权限"}), 403
+        return fn(*args, **kwargs)
+    return wrapper
+
+
+def _house_blocked(username: str):
+    """赌场账户（超级管理员）不参与游戏与借贷：返回错误响应体，None 表示可以继续。"""
+    if users_mod.is_super_admin(username):
+        return jsonify({"ok": False, "error": "赌场开设者账号仅用于记录赌场盈亏，不能参与游戏或借贷"}), 400
+    return None
 
 
 def current_player():
@@ -122,6 +165,7 @@ def api_auth_logout():
     if username:
         drop_user_games(username)          # 丢弃该玩家进行中的对局实例
         table_manager.leave_all(username)  # 从所有牌桌离席（已下的注仍会照常结算）
+        room_manager.leave(username)       # 德州扑克房间：兑现筹码回积分（本手结束后到账）
     return jsonify({"ok": True})
 
 
@@ -137,7 +181,8 @@ def api_auth_me():
         "logged_in": True,
         "username": username,
         "role": role,
-        "is_admin": role == "admin",
+        "is_admin": role in ("admin", "superadmin"),
+        "is_super_admin": role == "superadmin",
     })
 
 
@@ -189,6 +234,9 @@ def api_play(gid):
     game = get_game(username, gid)
     if game is None:
         return jsonify({"ok": False, "error": "未知游戏"}), 404
+    blocked = _house_blocked(username)          # 赌场账户不参与游戏
+    if blocked is not None:
+        return blocked
 
     data = request.get_json(silent=True) or {}
     bet = data.get("bet", 0)
@@ -198,7 +246,7 @@ def api_play(gid):
     if credit_manager.is_bankrupt(player):
         return jsonify({"ok": False, "error": "您已资不抵债（破产），请先在【借贷】中偿还部分欠款后再下注"}), 400
 
-    deducted = False
+    deducted = 0                      # 本次实际扣下的总额（含开局附加注区）
     try:
         try:
             bet = int(bet)
@@ -208,9 +256,16 @@ def api_play(gid):
             raise GameError("余额不足")
         if not player.deduct(bet):
             raise GameError("余额不足")
-        deducted = True
+        deducted = bet
 
         if game.multi_step:
+            # 有些玩法开局就有多个注区（如德州扑克的盲注 + 三条边注），
+            # 具体补扣多少由游戏自己通过 extra_on_begin 决定。
+            extra = int(game.extra_on_begin(bet, options) or 0)
+            if extra > 0:
+                if not player.deduct(extra):
+                    raise GameError(f"余额不足：本局开局共需 {bet + extra} 积分")
+                deducted += extra
             state = game.begin(bet, options)
             # 黑杰克开局直接拿到天然 Blackjack 时 begin 即结算
             if state.get("settled"):
@@ -230,8 +285,8 @@ def api_play(gid):
         steps_out = state.get("_steps", state.get("steps", []))
         return jsonify({"ok": True, "steps": steps_out, "data": state, "player": player_brief(player)})
     except (GameError, ValueError, TypeError) as exc:
-        if deducted:                  # 仅当确实扣过款时才归还
-            player.credit(bet)
+        if deducted:                  # 把本次真正扣下的全部退回（含附加注区）
+            player.credit(deducted)
         player.save()
         return jsonify({"ok": False, "error": str(exc)}), 400
 # ---------------------------------------------------------------------------
@@ -245,6 +300,9 @@ def api_action(gid):
     game = get_game(username, gid)
     if game is None:
         return jsonify({"ok": False, "error": "未知游戏"}), 404
+    blocked = _house_blocked(username)          # 赌场账户不参与游戏
+    if blocked is not None:
+        return blocked
     if not getattr(game, "multi_step", False):
         return jsonify({"ok": False, "error": "该游戏不支持多步动作"}), 400
 
@@ -254,14 +312,13 @@ def api_action(gid):
     player = current_player()
 
     try:
-        # double 会再投入一倍，先校验余额并暂扣
+        # 有些动作要追加投入（黑杰克 double 加 1 倍原注、德州扑克按街加注）。
+        # 具体加多少由游戏自己通过 extra_stake 决定，路由层不认识动作名。
         extra_deducted = 0
-        if str(action).lower() == "double":
-            if getattr(game, "session", None) is None:
-                raise GameError("本局已结束，请重新发牌")
-            extra = game.session["bet"]
+        extra = int(game.extra_stake(action, options) or 0)
+        if extra > 0:
             if not player.deduct(extra):
-                raise GameError("积分不足，无法双倍下注")
+                raise GameError(f"积分不足，本次追加需要 {extra} 积分")
             extra_deducted = extra    # 仅当真正扣款成功后记录，避免误退回送分
 
         state = game.action(action, options, credits=player.credits)
@@ -269,6 +326,7 @@ def api_action(gid):
             # 结算入账：返还本金 + 派彩
             player.credit(state["amount"])
             _record(player, game.id, state["total_bet"], state["amount"])
+            house_mod.post_player_result(state["amount"] - state["total_bet"])   # 赌场账本镜像
             state["phase"] = "settled"
         else:
             state["phase"] = "playing"
@@ -321,13 +379,19 @@ def api_game_state(gid):
 
 
 @bp.post("/api/reset")
-@require_login
+@require_admin
 @with_state_lock
 def api_reset_all():
+    """重置当前账号（仅管理员及以上）。
+
+    普通玩家不能自助重置：重置会凭空补足到初始积分（旧的“洗白搬分”路径），
+    因此只留给管理员在管理面板里对指定账号执行。
+    """
     player = current_player()
-    players.reset(player)                 # 重置该玩家积分并清空其借款
+    players.reset(player)                 # 重置该玩家积分并清空其借款/注资
     drop_user_games(player.pid)           # 取消其所有进行中对局（积分已重置）
     table_manager.drop_player_bets(player.pid)   # 放弃牌桌上未结算的注（防止重置后派彩套现）
+    room_manager.drop_player(player.pid)         # 丢弃德州扑克房间的座位与筹码（不退款）
     return jsonify({"ok": True, "player": player.to_dict()})
 
 
@@ -346,7 +410,7 @@ def api_stats():
 
 
 # ---------------------------------------------------------------------------
-# 全服排行榜（按净收益降序；附带净资产与破产标记）
+# 全服排行榜（按净收益降序；有未归还注资的玩家整体后置；庄家不参与排名）
 # ---------------------------------------------------------------------------
 @bp.get("/api/leaderboard")
 def api_leaderboard():
@@ -354,9 +418,17 @@ def api_leaderboard():
     for row in rows:
         player = players.get(row["username"])
         outstanding = credit_manager.outstanding_total(player.pid)
-        row["equity"] = round(player.credits - outstanding, 2)
+        injection = credit_manager.outstanding_injection(player.pid)
+        row["injection_outstanding"] = round(injection, 2)
+        row["has_injection"] = injection > 0
+        row["equity"] = round(player.credits - outstanding - injection, 2)
         row["bankrupt"] = credit_manager.is_bankrupt(player)
-    rows.sort(key=lambda r: (r["net"], r["equity"]), reverse=True)
+        row["is_super_admin"] = users_mod.is_super_admin(row["username"])
+    # 排名规则：
+    # 1) 赌场账户（超级管理员）是庄家，不参与玩家排名；
+    # 2) 有未归还注资的玩家**一律**排在没有注资的玩家之后（组内仍按净收益、净资产降序）。
+    rows = [row for row in rows if not row["is_super_admin"]]
+    rows.sort(key=lambda r: (1 if r["has_injection"] else 0, -r["net"], -r["equity"], r["username"]))
     for i, row in enumerate(rows, 1):
         row["rank"] = i
     return jsonify({"ok": True, "leaderboard": rows})
@@ -366,6 +438,9 @@ def api_leaderboard():
 @require_login
 @with_state_lock
 def api_loan_apply():
+    blocked = _house_blocked(session["username"])     # 赌场账户不参与借贷
+    if blocked is not None:
+        return blocked
     player = current_player()
     data = request.get_json(silent=True) or {}
     try:
@@ -403,6 +478,8 @@ def api_loan_status():
     loans = credit_manager.get_loans(player_name)
     non_paid = [l for l in loans if l.status != "paid"]
     outstanding = credit_manager.outstanding_total(player_name)
+    injections = credit_manager.get_injections(player_name)
+    injection_outstanding = credit_manager.outstanding_injection(player_name)
     credits = player.credits
     return jsonify({
         "ok": True,
@@ -421,12 +498,47 @@ def api_loan_status():
             for l in loans
         ],
         "total_outstanding": outstanding,
+        # 注资（赌场出资，须归还）：列表 + 未归还合计
+        "injections": [
+            {
+                "injection_id": i.injection_id,
+                "amount": i.amount,
+                "repaid": i.repaid,
+                "status": i.status,
+                "start_date": i.start_date.strftime("%Y-%m-%d"),
+            }
+            for i in injections
+        ],
+        "has_injection": bool(injection_outstanding > 0),
+        "injection_outstanding": round(injection_outstanding, 2),
+        "casino_credits": house_mod.casino_credits(),
         "quota": credit_manager.quota(player),
         "available_quota": credit_manager.available_quota(player),
         "credits": credits,
-        "equity": credits - outstanding,
+        "equity": credits - outstanding - injection_outstanding,
         "bankrupt": credit_manager.is_bankrupt(player),
     })
+
+
+@bp.post("/api/loan/repay-injection")
+@require_login
+@with_state_lock
+def api_loan_repay_injection():
+    """归还赌场注资（全额或部分）：玩家 -paid、赌场账户 +paid。
+
+    注资由超级管理员发放且必须归还；未归还期间该玩家在排行榜上被排到无注资玩家之后。
+    """
+    player = current_player()
+    data = request.get_json(silent=True) or {}
+    raw = data.get("amount")
+    if raw in (None, "", 0, "0"):
+        amount = None
+    else:
+        try:
+            amount = _num_arg("amount", None, 0.01, 10_000_000, cast=float, source=data)
+        except _BadArg as exc:
+            return jsonify({"status": "error", "message": str(exc)}), 400
+    return jsonify(repay_injection(player, amount=amount))
 
 
 @bp.post("/api/loan/default")
@@ -464,6 +576,9 @@ def api_table_bet(tid):
     """牌桌下注 / 改注（仅下注窗口内；改注只需补差额）。"""
     data = request.get_json(silent=True) or {}
     username = session["username"]
+    blocked = _house_blocked(username)          # 赌场账户不参与游戏
+    if blocked is not None:
+        return blocked
     try:
         table_manager.place_bet(tid, username, data.get("pick"), data.get("bet"))
     except (TableError, GameError) as exc:
@@ -493,19 +608,99 @@ def api_table_leave(tid):
 
 
 # ---------------------------------------------------------------------------
-# 管理员：玩家管理（列表 / 提权降级 / 调分 / 重置 / 删存档 / 删账号）
+# 德州扑克 · 多人对战房间（玩家互相对赌：底池 / 行动顺序 / 边池 / 摊牌）
+# 前端按 ~0.8s 轮询 /api/rooms/<rid> 同步（阶段/底池/座位/我的手牌/行动倒计时）
 # ---------------------------------------------------------------------------
-ADMIN_MAX_CREDITS = 100_000_000        # 单次调分绝对值上限（防手滑打错数字）
+@bp.get("/api/rooms")
+@require_login
+def api_rooms():
+    """房间大厅：目前只有一张默认房间（接口按列表返回，便于以后开多桌）。"""
+    return jsonify({"ok": True, "rooms": room_manager.lobby()})
+
+
+@bp.get("/api/rooms/<rid>")
+@require_login
+def api_room_state(rid):
+    """房间状态（轮询入口）：顺带把当前玩家标为在线。"""
+    try:
+        return jsonify(room_manager.state(rid, session["username"]))
+    except RoomError as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 404
+
+
+@bp.post("/api/rooms/<rid>/sit")
+@require_login
+def api_room_sit(rid):
+    """买入入座：积分 -> 筹码栈。手牌进行中也能坐下（下一手才发牌）。"""
+    username = session["username"]
+    blocked = _house_blocked(username)          # 赌场账户不参与游戏
+    if blocked is not None:
+        return blocked
+    data = request.get_json(silent=True) or {}
+    try:
+        view = room_manager.sit(rid, username, data.get("buyin"))
+    except RoomError as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 400
+    return jsonify({"player": player_brief(current_player()), **view})
+
+
+@bp.post("/api/rooms/<rid>/leave")
+@require_login
+def api_room_leave(rid):
+    """离桌：正参与一手时先弃牌，筹码在本手结束后兑现回积分。"""
+    username = session["username"]
+    try:
+        returned = room_manager.stand_up(rid, username)
+    except RoomError as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 400
+    return jsonify({"returned": returned, "player": player_brief(current_player()),
+                    **room_manager.state(rid, username)})
+
+
+@bp.post("/api/rooms/<rid>/act")
+@require_login
+def api_room_act(rid):
+    """行动：fold / check / call / bet / raise / allin。
+
+    bet/raise 的 amount 语义是"本街要加到的总投入"（不是增量），与 rooms.py 一致。
+    """
+    username = session["username"]
+    blocked = _house_blocked(username)          # 赌场账户不参与游戏
+    if blocked is not None:
+        return blocked
+    data = request.get_json(silent=True) or {}
+    try:
+        view = room_manager.act(rid, username, data.get("action"), data.get("amount"))
+    except RoomError as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 400
+    return jsonify({"player": player_brief(current_player()), **view})
+
+
+# ---------------------------------------------------------------------------
+# 管理员：玩家管理（列表 / 提权降级 / 重置 / 删存档 / 删账号）
+# 超级管理员：额外拥有「注资」（赌场出资、必须归还）以及赌场账户汇总信息
+# ---------------------------------------------------------------------------
+ADMIN_MAX_CREDITS = 100_000_000        # 单次注资上限（防手滑打错数字）
 
 
 def _actor() -> str:
-    """当前操作者（require_admin 已保证是管理员）。"""
+    """当前操作者（require_admin 已保证是管理员及以上）。"""
     return session["username"]
 
 
 def _admin_count() -> int:
-    """当前管理员数量（用于"至少保留一名管理员"的校验）。"""
-    return sum(1 for name in users_mod.all_usernames() if users_mod.is_admin(name))
+    """管理层人数（管理员 + 超级管理员）：用于“系统至少保留一名管理员”的校验。"""
+    return sum(1 for name in users_mod.all_usernames() if users_mod.is_admin_or_above(name))
+
+
+def _super_admin_count() -> int:
+    """超级管理员（赌场开设者）人数：用于“至少保留一名赌场开设者”的校验。"""
+    return sum(1 for name in users_mod.all_usernames() if users_mod.is_super_admin(name))
+
+
+def _is_house_account(target: str) -> bool:
+    """该账号是否是赌场账户（超级管理员）：禁止被降级 / 重置 / 删档 / 删号。"""
+    return users_mod.is_super_admin(target)
 
 
 def _target_username(raw) -> str:
@@ -515,17 +710,23 @@ def _target_username(raw) -> str:
 
 
 def _admin_rows() -> list:
-    """账号表 + 玩家存档合并为管理面板的一行；按净收益降序排列。"""
+    """账号表 + 玩家存档合并为管理面板的一行。
+
+    排序：庄家（赌场账户）置顶 -> 无未归还注资的账号 -> 有未归还注资的账号，
+    组内按净收益降序（与 /api/leaderboard 的后置规则保持一致）。
+    """
     rows = []
     for username in users_mod.all_usernames():
         user = users_mod.get_user(username) or {}
         summary = players.summary_of(username) or {}
         player = players.get(username)
         outstanding = credit_manager.outstanding_total(username)
+        injection = credit_manager.outstanding_injection(username)
         credits = summary.get("credits", player.credits)
+        role = user.get("role", "player")
         rows.append({
             "username": username,
-            "role": user.get("role", "player"),
+            "role": role,
             "created_at": user.get("created_at"),
             # 以磁盘存档为准：players.get() 会为登录用户创建内存占位对象，
             # 若用 summary 判断会把"从未玩过"的账号误报成"有存档"。
@@ -537,26 +738,46 @@ def _admin_rows() -> list:
             "games_pushed": summary.get("games_pushed", 0),
             "win_rate": summary.get("win_rate", 0),
             "outstanding": round(outstanding, 2),
-            "equity": round(credits - outstanding, 2),
-            "bankrupt": credit_manager.is_bankrupt(player),
+            "injection_outstanding": round(injection, 2),
+            "has_injection": injection > 0,
+            # 净资产 = 积分 − 借款欠款 − 未归还注资（展示口径；破产判定仍只看借款）
+            "equity": round(credits - outstanding - injection, 2),
+            # 赌场账户余额为负是“赌场亏钱”，不是玩家破产，面板不标注破产
+            "bankrupt": False if role == "superadmin" else credit_manager.is_bankrupt(player),
             "in_progress": has_active_games(username),
         })
-    rows.sort(key=lambda r: (-r["net"], r["username"]))
+
+    def _order(row):
+        if row["role"] == "superadmin":
+            group = 0            # 赌场账户置顶
+        elif not row["has_injection"]:
+            group = 1
+        else:
+            group = 2
+        return (group, -row["net"], row["username"])
+
+    rows.sort(key=_order)
     return rows
 
 
 @bp.get("/api/admin/overview")
 @require_admin
 def api_admin_overview():
-    """管理面板顶部汇总卡片。"""
+    """管理面板顶部汇总卡片（含赌场账户余额与未归还注资合计）。"""
     rows = _admin_rows()
+    house = next((r for r in rows if r["role"] == "superadmin"), None)
     return jsonify({
         "ok": True,
         "admin": _actor(),
+        "is_super_admin": users_mod.is_super_admin(_actor()),
         "overview": {
             "accounts": len(rows),
             "admins": sum(1 for r in rows if r["role"] == "admin"),
-            "players_with_save": sum(1 for r in rows if r["has_save"]),
+            "super_admins": sum(1 for r in rows if r["role"] == "superadmin"),
+            "players_with_save": sum(1 for r in rows if r["has_save"] and r["role"] != "superadmin"),
+            # 赌场账户余额：负数表示赌场（对玩家）总体是亏的
+            "casino_credits": None if house is None else house["credits"],
+            "injection_outstanding": round(sum(r["injection_outstanding"] for r in rows), 2),
             "total_credits": sum(r["credits"] for r in rows),
             "total_outstanding": round(sum(r["outstanding"] for r in rows), 2),
             "total_games": sum(r["games_played"] for r in rows),
@@ -587,7 +808,9 @@ def api_admin_set_role(username):
     role = data.get("role")
     if role not in ("admin", "player"):
         return jsonify({"ok": False, "error": "role 必须是 admin 或 player"}), 400
-    if role == ("admin" if users_mod.is_admin(target) else "player"):
+    if _is_house_account(target):
+        return jsonify({"ok": False, "error": "超级管理员（赌场开设者）账号不可降级"}), 400
+    if role == (("admin" if users_mod.is_admin(target) else "player")):
         return jsonify({"ok": False, "error": f"{target} 已经是{'管理员' if role == 'admin' else '普通玩家'}"}), 400
 
     if role == "player":
@@ -602,48 +825,60 @@ def api_admin_set_role(username):
     return jsonify({"ok": True, "username": target, "role": role, "users": _admin_rows()})
 
 
-@bp.post("/api/admin/users/<username>/credits")
-@require_admin
+@bp.post("/api/admin/users/<username>/inject")
+@require_super_admin
 @with_state_lock
-def api_admin_set_credits(username):
-    """调整积分：body = {"mode": "set" | "add", "amount": <整数>}。"""
+def api_admin_inject_credits(username):
+    """注资（仅超级管理员）：body = {"amount": <正整数>}。
+
+    取代旧版「调分（set/add）」：注资是赌场账户的**真实资金转移**（赌场账户等额减少，
+    允许被扣成负数），且**必须归还**——玩家在借贷弹窗用 /api/loan/repay-injection 归还。
+    """
     target = _target_username(username)
     if not target:
         return jsonify({"ok": False, "error": "账号不存在"}), 404
+    if _is_house_account(target):
+        return jsonify({"ok": False, "error": "不能给赌场账户自身注资"}), 400
 
     data = request.get_json(silent=True) or {}
-    mode = data.get("mode", "set")
-    if mode not in ("set", "add"):
-        return jsonify({"ok": False, "error": "mode 必须是 set 或 add"}), 400
     try:
-        amount = _num_arg("amount", None, -ADMIN_MAX_CREDITS, ADMIN_MAX_CREDITS, source=data)
+        amount = _num_arg("amount", None, 1, ADMIN_MAX_CREDITS, source=data)
     except _BadArg as exc:
         return jsonify({"ok": False, "error": str(exc)}), 400
     if amount is None:
         return jsonify({"ok": False, "error": "请提供 amount"}), 400
 
-    player = players.get(target)
-    new_credits = amount if mode == "set" else player.credits + amount
-    if new_credits < 0:
-        return jsonify({"ok": False, "error": "积分不能为负"}), 400
-    player.credits = int(new_credits)
-    player.save()
-    return jsonify({"ok": True, "username": target, "credits": player.credits, "users": _admin_rows()})
+    result = inject_credits(players.get(target), amount, actor=_actor())
+    if result.get("status") != "success":
+        return jsonify({"ok": False, "error": result.get("message", "注资失败")}), 400
+    return jsonify({
+        "ok": True,
+        "username": target,
+        "credits": result["player_credits"],
+        "casino_credits": result["casino_credits"],
+        "injection_outstanding": result["injection_outstanding"],
+        "message": result["message"],
+        "users": _admin_rows(),
+    })
 
 
 @bp.post("/api/admin/users/<username>/reset")
 @require_admin
 @with_state_lock
 def api_admin_reset_user(username):
-    """重置该玩家积分/统计，并清空其借款与进行中的对局。"""
+    """重置该玩家积分/统计，并清空其借款、注资与进行中的对局。"""
     target = _target_username(username)
     if not target:
         return jsonify({"ok": False, "error": "账号不存在"}), 404
+    if _is_house_account(target):
+        return jsonify({"ok": False, "error": "赌场账户（超级管理员）不可重置"}), 400
 
     player = players.get(target)
-    players.reset(player)        # 内部同时清空该玩家的借款记录
+    players.reset(player)        # 内部同时清空该玩家的借款/注资记录
     # 必须丢弃未结算对局：否则旧押注结算时会把派彩加进"已重置"的余额（凭空得分）
     drop_user_games(target)
+    table_manager.drop_player_bets(target)   # 放弃牌桌上未结算的注（与 /api/reset 同口径）
+    room_manager.drop_player(target)         # 同时丢弃德州扑克房间的座位与筹码（不退款）
     return jsonify({"ok": True, "username": target, "credits": player.credits, "users": _admin_rows()})
 
 
@@ -655,6 +890,8 @@ def api_admin_delete_save(username):
     target = _target_username(username)
     if not target:
         return jsonify({"ok": False, "error": "账号不存在"}), 404
+    if _is_house_account(target):
+        return jsonify({"ok": False, "error": "赌场账户（超级管理员）不可删除存档"}), 400
 
     removed = players.delete(target)
     drop_user_games(target)
@@ -666,19 +903,22 @@ def api_admin_delete_save(username):
 @require_admin
 @with_state_lock
 def api_admin_delete_user(username):
-    """删除账号（连带存档与借款）；禁止删除自己或最后一名管理员。"""
+    """删除账号（连带存档、借款与注资）；禁止删除自己、赌场账户或最后一名管理员。"""
     actor = _actor()
     target = _target_username(username)
     if not target:
         return jsonify({"ok": False, "error": "账号不存在"}), 404
     if target == actor:
         return jsonify({"ok": False, "error": "不能删除当前登录的管理员账号"}), 400
-    if users_mod.is_admin(target) and _admin_count() <= 1:
+    if _is_house_account(target):
+        return jsonify({"ok": False, "error": "赌场账户（超级管理员）不可删除"}), 400
+    if users_mod.is_admin_or_above(target) and _admin_count() <= 1:
         return jsonify({"ok": False, "error": "系统至少需要保留一名管理员"}), 400
 
     players.delete(target)
     drop_user_games(target)
     credit_manager.clear_all(target)
+    room_manager.drop_player(target)         # 同时丢弃德州扑克房间的座位与筹码
     if not users_mod.delete_user(target):
         return jsonify({"ok": False, "error": "账号不存在"}), 404
     return jsonify({"ok": True, "username": target, "users": _admin_rows()})
@@ -691,9 +931,13 @@ def _finalize(player, game_id, state: dict):
     """结算入账与统计（一次性游戏或黑杰克 begin/action 结算时调用）。
 
     state 为对局结果 dict（含 amount / total_bet）。
+
+    同时镜像进赌场账本：玩家本局净收益 net = amount - total_bet，赌场账户 -net
+    （玩家赢则赌场亏）。赌场账户不存在（未引导超管）时该镜像自动跳过。
     """
     player.credit(state["amount"])
     _record(player, game_id, state["total_bet"], state["amount"])
+    house_mod.post_player_result(state["amount"] - state["total_bet"])
 
 
 # ---------------------------------------------------------------------------

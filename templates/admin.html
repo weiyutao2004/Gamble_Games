@@ -32,7 +32,8 @@
         <div class="card-header d-flex align-items-center justify-content-between">
             <span class="fw-bold">👥 账号与存档</span>
             <span class="small text-secondary" id="users-hint">
-                积分调整：填入数字后点「设置」（正数=设为该值，负数按钮见每行）。重置=积分统计归零并清空借款与进行中对局。
+                注资（仅超级管理员 / 赌场开设者）：从赌场账户支出积分给玩家，<strong>必须归还</strong>（玩家在借贷弹窗归还）。
+                重置=积分统计归零并清空借款、注资与进行中对局；普通管理员没有注资权限。
             </span>
         </div>
         <div class="card-body">
@@ -45,23 +46,24 @@
                             <th>角色</th>
                             <th class="text-end">积分</th>
                             <th class="text-end">欠款</th>
+                            <th class="text-end" title="赌场注资（未归还）">注资</th>
                             <th class="text-end">净资产</th>
                             <th class="text-end">总局数</th>
                             <th class="text-end">胜率</th>
                             <th class="text-end">净收益</th>
                             <th class="text-center">状态</th>
-                            <th class="text-center">积分调整</th>
+                            <th class="text-center">注资操作</th>
                             <th class="text-center">操作</th>
                         </tr>
                     </thead>
                     <tbody id="users-body">
-                        <tr><td colspan="12" class="text-secondary small">加载中……</td></tr>
+                        <tr><td colspan="13" class="text-secondary small">加载中……</td></tr>
                     </tbody>
                 </table>
             </div>
         </div>
         <div class="card-footer small text-secondary">
-            账号表：<code>data/users.json</code> ｜ 玩家存档：<code>data/players/&lt;用户名&gt;.json</code> ｜ 借款：<code>data/loans.json</code>
+            账号表：<code>data/users.json</code> ｜ 玩家存档：<code>data/players/&lt;用户名&gt;.json</code> ｜ 借款与注资：<code>data/loans.json</code>
         </div>
     </div>
 </div>
@@ -70,6 +72,6 @@
 <div id="fatal-bar" class="alert alert-danger m-3 py-2" style="display:none"></div>
 
 <script src="{{ url_for('static', filename='vendor/bootstrap/js/bootstrap.bundle.min.js') }}"></script>
-<script src="{{ url_for('static', filename='js/admin.js') }}?v=1"></script>
+<script src="{{ url_for('static', filename='js/admin.js') }}?v=2"></script>
 </body>
 </html>

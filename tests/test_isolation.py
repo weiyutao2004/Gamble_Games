@@ -98,7 +98,7 @@ def test_videopoker_sessions_isolated(two_clients):
 # ---------------------------------------------------------------------------
 # 积分/借贷/重置：按账号隔离
 # ---------------------------------------------------------------------------
-def test_credits_independent(two_clients):
+def test_credits_independent(two_clients, admin_client):
     alice, bob = two_clients
     data = _play_raw(alice, "poker", 100)
     # poker 是一次性游戏，可能立刻结算（赢/平局会返还本金甚至派彩），
@@ -112,8 +112,9 @@ def test_credits_independent(two_clients):
     stats_b = bob.get("/api/stats").get_json()["player"]
     assert stats_b["credits"] == INITIAL and stats_b["games_played"] == 0
 
-    # alice 重置不影响 bob
-    alice.post("/api/reset", json={})
+    # alice 被管理员重置：只影响 alice，不影响 bob
+    # （重置已收归管理员专属；普通玩家不能自助重置，防止"洗白搬分"）
+    assert admin_client.post("/api/admin/users/alice/reset").status_code == 200
     assert alice.get("/api/stats").get_json()["player"]["credits"] == INITIAL
     assert bob.get("/api/stats").get_json()["player"]["credits"] == INITIAL
 

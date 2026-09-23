@@ -17,6 +17,24 @@ import { fileURLToPath } from "node:url";
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const ADMIN_JS = path.join(ROOT, "static", "js", "admin.js");
 
+// ---------------- 静态检查：addEventListener 引用的函数必须在本文件内定义 ----------------
+// 回归背景：main.js 曾注册 btn-injection-repay 的监听器却漏写 doInjectionRepay 函数。
+// vm 沙盒不触发 DOMContentLoaded（init 不执行），动态执行发现不了；而运行时该
+// ReferenceError 恰好发生在"菜单已加载"之后，症状是致命条误报"无法加载游戏菜单"、
+// 积分不再刷新、按钮点击无反应——这类"漏定义"只能靠静态扫描拦截。
+for (const [label, file] of [
+    ["main.js", path.join(ROOT, "static", "js", "main.js")],
+    ["admin.js", ADMIN_JS],
+]) {
+    const src = fs.readFileSync(file, "utf8");
+    const defined = new Set(
+        [...src.matchAll(/(?:async\s+)?function\s+([A-Za-z_$][\w$]*)/g)].map((m) => m[1]));
+    for (const m of src.matchAll(/addEventListener\(\s*["'][^"']*["']\s*,\s*([A-Za-z_$][\w$]*)\s*\)/g)) {
+        assert.ok(defined.has(m[1]),
+            `${label}：addEventListener 引用的 ${m[1]} 未在本文件定义（运行时会 ReferenceError 并中断 init）`);
+    }
+}
+
 // ---------------- 最小 DOM 桩 ----------------
 function makeNode(tag, nodeType = 1) {
     const node = {
@@ -390,35 +408,121 @@ assert.equal(tDoc.getElementById("welcome").style.display, "", "离开牌桌应�
 assert.match(tDoc.getElementById("toast-area").text, /已离开牌桌/);
 ok("switchTable / leaveTable 建面板、渲染押注项与离席恢复");
 
+// ============================================================
+// 第二部分半：德州扑克房间 static/js/room.js
+// ------------------------------------------------------------
+// room.js 与 table.js 依赖同一批全局工具（el/Api/showToast/dealCardInto），
+// 复用上面的 tCtx 沙盒，用桩数据走一遍「未入座 -> 行动面板 -> 离开」。
+// ============================================================
+const ROOM_JS = fs.readFileSync(path.join(ROOT, "static", "js", "room.js"), "utf8");
+vm.runInContext(ROOM_JS, tCtx, { filename: "static/js/room.js" });
+const rApi = vm.runInContext(
+    "({ openPokerRoom, stopRoomPolling, leavePokerRoom, buildRoomPanel, startRoomPolling, " +
+    "pollRoom, applyRoomState, roomSit, roomAct, setRoomCtl: (c) => { roomCtl = c; }, " +
+    "getRoomCtl: () => roomCtl })", tCtx);
+for (const name of ["openPokerRoom", "stopRoomPolling", "leavePokerRoom", "buildRoomPanel", "startRoomPolling",
+                    "pollRoom", "applyRoomState", "roomSit", "roomAct"]) {
+    assert.equal(typeof rApi[name], "function", `room.js 顶层函数 ${name} 必须可全局访问（检查是否被误嵌套）`);
+}
+ok("room.js 顶层函数全部就位");
+
+const ROOM_STATE_STUB = {
+    ok: true,
+    room: {
+        rid: "holdem", phase: "preflop", phase_name: "翻牌前", hand_no: 3,
+        small_blind: 20, big_blind: 40, min_buyin: 500, max_buyin: 5000, buyin_step: 100,
+        seats_taken: 2, pot: 120, board: ["A♠", "7♦", "K♣"], actor: "bob",
+        seconds_left: 18, action_seconds: 25, online: 2,
+        seats: [
+            { seat: 0, username: "alice", stack: 900, street_bet: 40, invested: 80, folded: false,
+              all_in: false, in_hand: true, dealt: true, cards_count: 2, cards: ["A♠", "K♦"],
+              revealed: [], last_action: "call", online: true, is_dealer: true, is_sb: false,
+              is_bb: false, is_actor: false },
+            { seat: 1, username: "bob", stack: 960, street_bet: 40, invested: 40, folded: false,
+              all_in: false, in_hand: true, dealt: true, cards_count: 2, cards: [],
+              revealed: [], last_action: "", online: true, is_dealer: false, is_sb: false,
+              is_bb: true, is_actor: true },
+        ],
+        me: { seated: true, seat: 0, username: "alice", stack: 900, street_bet: 40, invested: 80,
+              cards: ["A♠", "K♦"], folded: false, all_in: false, in_hand: true, leaving: false,
+              is_actor: false, can_act: false, to_call: 0, can_check: false, can_call: false,
+              can_raise: false, can_all_in: false, min_raise_to: 0, max_raise_to: 900 },
+        log: ["第 3 手开始，盲注 20/40"], last_result: null, history: [],
+    },
+};
+let roomFetchImpl = async () => ({ status: 200, json: async () => ROOM_STATE_STUB });
+tSandbox.fetch = (...args) => roomFetchImpl(...args);
+
+// 打开房间 -> 轮询落地状态（未入座视角走一遍买入表单渲染）
+rApi.openPokerRoom();
+await rApi.pollRoom();
+const rCtl = rApi.getRoomCtl();
+assert.ok(rCtl, "openPokerRoom 应建立房间控制器");
+ok("openPokerRoom 建面板并轮询到房间状态");
+
+// 模拟「未入座」与「轮到我行动」两种视角的按钮置灰逻辑
+ROOM_STATE_STUB.room.me.seated = false;
+ROOM_STATE_STUB.room.me.seat = null;
+ROOM_STATE_STUB.room.seats = ROOM_STATE_STUB.room.seats.filter((s) => s.username !== "alice");
+rApi.applyRoomState(rCtl, ROOM_STATE_STUB);
+assert.equal(rCtl.actionBar.style.display, "none", "未入座时应隐藏行动条");
+assert.equal(rCtl.buyinBox.style.display, "", "未入座时应显示买入表单");
+ok("未入座视角：买入表单显示 / 行动条隐藏");
+
+ROOM_STATE_STUB.room.me = {
+    seated: true, seat: 0, username: "alice", stack: 900, street_bet: 40, invested: 80,
+    cards: ["A♠", "K♦"], folded: false, all_in: false, in_hand: true, leaving: false,
+    is_actor: true, can_act: true, to_call: 0, can_check: true, can_call: false,
+    can_raise: true, can_all_in: true, min_raise_to: 80, max_raise_to: 900,
+};
+ROOM_STATE_STUB.room.seats[0].cards = ["A♠", "K♦"];
+rApi.applyRoomState(rCtl, ROOM_STATE_STUB);
+assert.equal(rCtl.actionBar.style.display, "", "轮到行动时行动条显示");
+assert.equal(rCtl.btnCheck.disabled, false, "可过牌时过牌按钮可用");
+assert.equal(rCtl.btnCall.disabled, true, "无需跟注时跟注按钮置灰");
+assert.equal(rCtl.btnRaise.disabled, false, "可加注时加注按钮可用");
+assert.equal(rCtl.amount.min, 80, "加注输入框最小值 = 最小加注到");
+ok("行动视角：按钮按 can_act/can_check/can_raise 正确置灰");
+
+console.log("\n✅ 前端冒烟测试通过：static/js/admin.js + static/js/table.js + static/js/room.js");
+
 console.log("\n✅ 前端冒烟测试通过：static/js/admin.js + static/js/table.js");
 
 // ---------------- 1) roleBadge ----------------
 assert.match(api.roleBadge("admin").text, /管理员/);
 assert.match(api.roleBadge("player").text, /玩家/);
+assert.match(api.roleBadge("superadmin").text, /庄家/);
 ok("roleBadge 按角色返回徽章");
 
-// ---------------- 2) renderRows：行 / 单元格 / 按钮 ----------------
+// ---------------- 2) renderRows：行 / 单元格 / 按钮（普通管理员视角） ----------------
 const rows = [
     {
         username: "admin", role: "admin", created_at: "2026-01-01T00:00:00",
         has_save: false, credits: 10000, net: 0, games_played: 0, games_won: 0,
-        games_pushed: 0, win_rate: 0, outstanding: 0, equity: 10000,
-        bankrupt: false, in_progress: false,
+        games_pushed: 0, win_rate: 0, outstanding: 0, injection_outstanding: 0,
+        equity: 10000, bankrupt: false, in_progress: false,
     },
     {
         username: "alice", role: "player", created_at: "2026-01-02T00:00:00",
         has_save: true, credits: 1234, net: 100, games_played: 3, games_won: 1,
-        games_pushed: 1, win_rate: 0.3333, outstanding: 500, equity: 734,
-        bankrupt: false, in_progress: true,
+        games_pushed: 1, win_rate: 0.3333, outstanding: 500, injection_outstanding: 1200,
+        equity: 734, bankrupt: false, in_progress: true,
+    },
+    {
+        username: "boss", role: "superadmin", created_at: "2026-01-03T00:00:00",
+        has_save: true, credits: -500, net: 0, games_played: 0, games_won: 0,
+        games_pushed: 0, win_rate: 0, outstanding: 0, injection_outstanding: 0,
+        equity: -500, bankrupt: false, in_progress: false,
     },
 ];
 api.renderRows(rows, "admin");
 const tbody = document.getElementById("users-body");
-assert.equal(tbody.children.length, 2, "两行账号应生成两行表格");
+assert.equal(tbody.children.length, 3, "三行账号应生成三行表格");
 
-const [rowSelf, rowOther] = tbody.children;
-assert.equal(rowSelf.children.length, 12, "每行应有 12 个单元格（与表头一致）");
-assert.equal(rowOther.children.length, 12, "每行应有 12 个单元格（与表头一致）");
+const [rowSelf, rowOther, rowHouse] = tbody.children;
+assert.equal(rowSelf.children.length, 13, "每行应有 13 个单元格（新增注资列）");
+assert.equal(rowOther.children.length, 13, "每行应有 13 个单元格（新增注资列）");
+assert.equal(rowHouse.children.length, 13, "每行应有 13 个单元格（新增注资列）");
 
 const buttonsOf = (row) => {
     const found = [];
@@ -426,33 +530,39 @@ const buttonsOf = (row) => {
     walk(row);
     return found;
 };
-// 行内按钮 = 调分（设为 / ± 加减）+ 操作；「删账号」只应出现在他人行
-const CREDIT_BUTTONS = ["设为", "± 加减"];
+// 普通管理员视角：没有「注资」按钮（注资列显示「无权限」），其余操作齐全
 assert.deepEqual(buttonsOf(rowSelf).map((b) => b.textContent),
-    [...CREDIT_BUTTONS, "降级", "重置", "删存档"], "自己的行不应出现「删账号」");
+    ["降级", "重置", "删存档"], "自己的行不应出现「删账号」");
 assert.deepEqual(buttonsOf(rowOther).map((b) => b.textContent),
-    [...CREDIT_BUTTONS, "提权", "重置", "删存档", "删账号"], "他人行应有全部操作");
+    ["提权", "重置", "删存档", "删账号"], "他人行应有全部操作");
+assert.deepEqual(buttonsOf(rowHouse).map((b) => b.textContent),
+    [], "庄家行没有任何操作按钮");
+assert.match(rowHouse.text, /庄家账号：不可降级 \/ 重置 \/ 删除/);
+assert.match(rowOther.text, /无权限/, "普通管理员看不到注资按钮");
+assert.match(rowOther.text, /1,200/, "未归还注资应千分位格式化");
 assert.match(rowOther.text, /对局中/, "进行中的对局应有状态徽章");
 assert.match(rowOther.text, /1,234/, "积分应千分位格式化");
 assert.match(rowSelf.text, /无存档/, "未玩过的账号应标注「无存档」");
-ok("renderRows 渲染 12 列 / 状态徽章 / 按身份区分操作按钮");
+assert.match(rowHouse.text, /-500/, "赌场账户负余额应显示为负数");
+ok("renderRows 渲染 13 列 / 状态徽章 / 按身份区分操作按钮");
 
 // ---------------- 3) 空列表占位 ----------------
 api.renderRows([], "admin");
 assert.equal(tbody.children.length, 1, "空列表应只渲染一行占位");
-assert.equal(tbody.children[0].children[0].attrs.colspan, 12, "占位行应跨 12 列");
+assert.equal(tbody.children[0].children[0].attrs.colspan, 13, "占位行应跨 13 列");
 ok("空列表渲染占位行");
 
 // ---------------- 4) init()：汇总 + 账号表全流程 ----------------
 const calls = [];
 const overview = {
-    accounts: 2, admins: 1, players_with_save: 1, total_credits: 11234,
+    accounts: 3, admins: 1, super_admins: 1, players_with_save: 1,
+    casino_credits: -500, injection_outstanding: 1200, total_credits: 10734,
     total_outstanding: 500, total_games: 3, bankrupt: 0, in_progress: 1,
 };
 fetchImpl = async (url) => {
     calls.push(url);
     if (url === "/api/admin/overview") {
-        return { status: 200, json: async () => ({ ok: true, admin: "admin", overview }) };
+        return { status: 200, json: async () => ({ ok: true, admin: "admin", is_super_admin: true, overview }) };
     }
     if (url === "/api/admin/users") {
         return { status: 200, json: async () => ({ ok: true, admin: "admin", users: rows }) };
@@ -463,10 +573,18 @@ fetchImpl = async (url) => {
 await api.init();
 assert.deepEqual(calls, ["/api/admin/overview", "/api/admin/users"], "init 应依次拉取汇总与账号表");
 assert.equal(document.getElementById("admin-name").textContent, "admin", "顶栏应显示当前管理员");
-assert.equal(document.getElementById("overview-cards").children.length, 8, "应渲染 8 张汇总卡片");
-assert.match(document.getElementById("overview-cards").text, /11,234/, "汇总卡片应格式化金额");
-assert.equal(document.getElementById("users-body").children.length, 2, "init 后应渲染账号表");
-ok("init() 拉取并渲染汇总卡片 + 账号表");
+assert.equal(document.getElementById("overview-cards").children.length, 11, "应渲染 11 张汇总卡片");
+assert.match(document.getElementById("overview-cards").text, /10,734/, "汇总卡片应格式化金额");
+assert.match(document.getElementById("overview-cards").text, /-500/, "赌场账户负余额应原样展示");
+assert.equal(document.getElementById("users-body").children.length, 3, "init 后应渲染账号表");
+
+// 超管视角（is_super_admin: true）：玩家/管理员行出现「注资」按钮，庄家行仍是「—」
+const [sRowSelf, sRowAlice, sRowHouse] = document.getElementById("users-body").children;
+assert.match(buttonsOf(sRowAlice).map((b) => b.textContent).join(","), /注资/, "超管可对玩家注资");
+assert.match(buttonsOf(sRowSelf).map((b) => b.textContent).join(","), /注资/, "超管可对管理员注资");
+assert.equal(buttonsOf(sRowHouse).length, 0, "庄家行仍无任何按钮");
+assert.match(sRowHouse.text, /—/, "庄家行注资列显示占位符");
+ok("init() 拉取并渲染汇总卡片 + 账号表（超管视角含注资列）");
 
 // ---------------- 5) 403 -> toast ｜ 401 -> 跳登录 ----------------
 const toastArea = document.getElementById("toast-area");

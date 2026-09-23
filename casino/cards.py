@@ -6,6 +6,7 @@
 - 梭哈    ：需要五张牌牌型估值与中文牌型名
 """
 from collections import Counter
+from itertools import combinations
 
 from .rng import RNG
 
@@ -168,3 +169,21 @@ def evaluate_hand(hand) -> tuple:
 
 def hand_name(hand) -> str:
     return HAND_NAMES[evaluate_hand(hand)[0]]
+
+
+def best_hand(cards) -> tuple:
+    """从 5 张以上的牌里挑出最强的 5 张。
+
+    德州扑克用：2 张底牌 + 5 张公共牌 = 7 张，枚举 C(7,5)=21 种组合取最大。
+    返回 (评分元组, 最强的那 5 张牌)；评分元组即 evaluate_hand 的返回值，
+    可直接用 > < 比较大小（先比牌型等级，再比同型内的点数）。
+    """
+    cards = list(cards)
+    if len(cards) < 5:
+        raise ValueError("至少需要 5 张牌")
+    best_score, best_five = None, None
+    for combo in combinations(cards, 5):
+        score = evaluate_hand(combo)
+        if best_score is None or score > best_score:
+            best_score, best_five = score, list(combo)
+    return best_score, best_five

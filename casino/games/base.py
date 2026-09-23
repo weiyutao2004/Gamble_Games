@@ -164,6 +164,26 @@ class BaseGame(ABC):
         """多步游戏的后续动作（hit/stand/double），返回更新后的状态 dict。"""
         raise GameError(f"{self.name} 不支持多步动作")
 
+    def extra_on_begin(self, bet: int, options: dict) -> int:
+        """开局时除下注额(bet)外还要**额外**扣多少（0 表示不额外扣）。
+
+        路由层只认识"一个下注额"，但有些玩法开局就有多个注区。
+        例：德州扑克的盲注（与底注等额）与可选的三条边注。
+        扣款失败或 begin 抛错时，路由层会把这部分一并退回。
+        """
+        return 0
+
+    def extra_stake(self, action: str, options: dict) -> int:
+        """该动作需要**额外**投入多少积分（0 表示不追加）。
+
+        路由层在调用 action() 之前先按这个数额扣款，扣不动就直接报错，
+        动作抛错时也由路由层原样退回。这样"哪个动作要加注、加多少"由各游戏
+        自己说了算，路由层不必知道 double / call 这些游戏专属的动作名。
+
+        例：二十一点的 double 追加 1 倍原注；德州扑克（对庄版）的 play 按街追加 N 倍底注。
+        """
+        return 0
+
     def reset_session(self) -> int:
         """放弃当前未结算的多步对局；返回应退还给玩家的押注（默认不退）。"""
         return 0

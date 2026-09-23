@@ -15,6 +15,9 @@ from datetime import datetime, timedelta
 # 每笔借款的递增编号（用于区分多笔借款）；启动时从存档恢复，避免重启后 id 冲突
 _loan_seq = 0
 
+# 每笔注资（赌场出资、须归还）的递增编号；与借款共用 loans.json，但编号序列独立
+_injection_seq = 0
+
 _save_lock = threading.Lock()
 
 
@@ -49,6 +52,18 @@ def _prime_loan_seq(max_id):
     global _loan_seq
     if max_id > _loan_seq:
         _loan_seq = max_id
+
+
+def _alloc_injection_id():
+    global _injection_seq
+    _injection_seq += 1
+    return _injection_seq
+
+
+def _prime_injection_seq(max_id):
+    global _injection_seq
+    if max_id > _injection_seq:
+        _injection_seq = max_id
 
 
 class Loan:
@@ -162,6 +177,62 @@ class Loan:
         return loan
 
 
+class Injection:
+    """赌场（超级管理员）向玩家注入的积分：**不计息，但必须归还**。
+
+    与 Loan 的区别：
+    - 资金来自赌场账户（超级管理员），因此资金守恒：注资时赌场账户等额扣减（见 casino/house.py）；
+    - 不计利息、不占借款额度（额度仍只由借款决定）；
+    - 未归还的注资会让该玩家在排行榜上被排到「无注资玩家」之后。
+    """
+
+    def __init__(self, player_name, amount, actor=None):
+        self.injection_id = _alloc_injection_id()
+        self.player_name = player_name
+        self.amount = float(amount)          # 剩余未归还金额
+        self.repaid = 0.0                    # 累计已归还
+        self.actor = actor or ""             # 注资操作者（超级管理员用户名）
+        self.start_date = datetime.now()
+        self.status = "pending"              # pending / paid
+
+    def pay(self, amount):
+        """归还：返回本轮实际归还额；还清则标记 paid。"""
+        if self.status == "paid":
+            return 0.0
+        paid = max(0.0, min(float(amount), self.amount))
+        self.amount = max(0.0, self.amount - paid)
+        self.repaid += paid
+        if self.amount <= 1e-9:
+            self.amount = 0.0
+            self.status = "paid"
+        return paid
+
+    # ---------------- 序列化（持久化用） ----------------
+    def to_dict(self) -> dict:
+        return {
+            "injection_id": self.injection_id,
+            "player_name": self.player_name,
+            "amount": self.amount,
+            "repaid": self.repaid,
+            "actor": self.actor,
+            "start_date": self.start_date.isoformat(),
+            "status": self.status,
+        }
+
+    @classmethod
+    def from_dict(cls, d: dict) -> "Injection":
+        obj = cls.__new__(cls)
+        obj.injection_id = int(d["injection_id"])
+        obj.player_name = d["player_name"]
+        obj.amount = float(d.get("amount", 0.0))
+        obj.repaid = float(d.get("repaid", 0.0))
+        obj.actor = d.get("actor", "")
+        start = d.get("start_date")
+        obj.start_date = datetime.fromisoformat(start) if start else datetime.now()
+        obj.status = d.get("status", "pending")
+        return obj
+
+
 class CreditManager:
     """信用管理器 - 管理所有玩家的多笔借贷。"""
 
@@ -169,19 +240,22 @@ class CreditManager:
 
     def __init__(self):
         self.loans = {}      # player_name -> [Loan, ...]
+        self.injections = {}  # player_name -> [Injection, ...]（赌场注资，须归还）
         self.load()
 
     # ---------------- 持久化 ----------------
     def save(self):
-        """把当前全部借款写入 LOAN_DATA_FILE（JSON，原子写）。"""
+        """把当前全部借款与注资写入 LOAN_DATA_FILE（JSON，原子写）。"""
         data = {
             "next_loan_id": _loan_seq,
+            "next_injection_id": _injection_seq,
             "loans": [l.to_dict() for lst in self.loans.values() for l in lst],
+            "injections": [i.to_dict() for lst in self.injections.values() for i in lst],
         }
         _atomic_write(_loan_file(), json.dumps(data, ensure_ascii=False, indent=2))
 
     def load(self):
-        """从 LOAN_DATA_FILE 读取恢复借款记录；文件不存在或损坏则留在空态。"""
+        """从 LOAN_DATA_FILE 读取恢复借款/注资记录；文件不存在或损坏则留在空态。"""
         try:
             raw = json.loads(_loan_file().read_text(encoding="utf-8"))
         except (FileNotFoundError, json.JSONDecodeError, OSError):
@@ -190,20 +264,28 @@ class CreditManager:
         for d in raw.get("loans", []):
             loan = Loan.from_dict(d)
             self.loans.setdefault(loan.player_name, []).append(loan)
-        # 从存档推进序号，避免重启后 loan_id 冲突
+        self.injections = {}
+        for d in raw.get("injections", []):        # 旧存档没有该键 -> 视为无注资
+            inj = Injection.from_dict(d)
+            self.injections.setdefault(inj.player_name, []).append(inj)
+        # 从存档推进序号，避免重启后 loan_id / injection_id 冲突
         max_id = max((l.loan_id for lst in self.loans.values() for l in lst), default=0)
         _prime_loan_seq(max_id)
+        max_inj = max((i.injection_id for lst in self.injections.values() for i in lst), default=0)
+        _prime_injection_seq(max_inj)
 
     def clear_all(self, player_name=None):
-        """清空借款：指定玩家名则只清该玩家的，否则清空全部并删除存档。"""
+        """清空借款与注资：指定玩家名则只清该玩家的，否则清空全部并删除存档。"""
         if player_name is None:
             self.loans = {}
+            self.injections = {}
             try:
                 _loan_file().unlink()
             except (FileNotFoundError, OSError):
                 pass
             return
         self.loans.pop(player_name, None)
+        self.injections.pop(player_name, None)
         self.save()
 
     # ---------------- 查询 ----------------
@@ -242,7 +324,20 @@ class CreditManager:
         return self.quota(player) - self.outstanding_total(player.pid)
 
     def is_bankrupt(self, player):
-        """权益 = 当前积分 − 累计欠款 < 0 即破产。"""
+        """权益 = 当前积分 − 累计欠款 < 0 即破产。
+
+        例外：赌场账户（超级管理员）初始 0 分、余额允许为负——负余额是
+        「赌场对玩家总体亏损」的正常记账，不是资不抵债，因此**永不判破产**。
+        （延迟导入 users 避免循环依赖，与 store._initial_credits 同模式；
+        赌场账户不能参与游戏/借贷由路由层 _house_blocked 保证，这里只是
+        让 /api/stats、排行榜、牌桌下注等出口不再把负余额误报成破产。）
+        """
+        try:
+            from . import users as users_mod
+            if users_mod.is_super_admin(player.pid):
+                return False
+        except ImportError:              # 账号模块不可用时按普通玩家处理
+            pass
         return player.credits - self.outstanding_total(player.pid) < 0
 
     def can_borrow(self, player, amount):
@@ -256,6 +351,22 @@ class CreditManager:
 
     def add_loan(self, loan):
         self.loans.setdefault(loan.player_name, []).append(loan)
+
+    # ---------------- 注资（赌场出资，须归还） ----------------
+    def get_injections(self, player_name):
+        """某玩家的全部注资记录（含已归还）。"""
+        return self.injections.get(player_name, [])
+
+    def active_injections(self, player_name):
+        """仍未归还的注资。"""
+        return [i for i in self.get_injections(player_name) if i.status != "paid"]
+
+    def outstanding_injection(self, player_name):
+        """未归还注资合计：计入净资产展示，并让该玩家在排行榜上后置。"""
+        return sum(i.amount for i in self.active_injections(player_name))
+
+    def add_injection(self, injection):
+        self.injections.setdefault(injection.player_name, []).append(injection)
 
 
 # 全局信用管理器实例
@@ -354,4 +465,99 @@ def default_loan(player):
         "amount_owed": result["amount_owed"],
         "total_outstanding": credit_manager.outstanding_total(player_name),
         "bankrupt": credit_manager.is_bankrupt(player),
+    }
+
+
+# ---------------------------------------------------------------------------
+# 注资（超级管理员 / 赌场 → 玩家）：赌场出资，必须归还
+# ---------------------------------------------------------------------------
+def inject_credits(player, amount, actor=None):
+    """赌场（超级管理员）向玩家注资：玩家 +amount、赌场账户 -amount，落一笔须归还的记录。
+
+    这是旧版“管理员凭空调分”的替代品：现在是**真实资金转移**（赌场余额等额减少），
+    而且注资**必须归还**——归还入口在玩家借贷弹窗（见 repay_injection）。
+    """
+    from . import house as house_mod
+
+    if player is None:
+        return {"status": "error", "message": "账号不存在"}
+    try:
+        amount = int(amount)
+    except (TypeError, ValueError):
+        return {"status": "error", "message": "注资金额必须是数字"}
+    if amount <= 0:
+        return {"status": "error", "message": "注资金额必须为正"}
+
+    house = house_mod.house_player()
+    if house is None:
+        return {"status": "error", "message": "赌场账户不存在（请先引导超级管理员账号）"}
+    if player.pid == house.pid:
+        return {"status": "error", "message": "不能给赌场账户自身注资"}
+
+    injection = Injection(player.pid, amount, actor=actor)
+    credit_manager.add_injection(injection)
+    player.credit(amount)
+    house.credit(-amount)          # 赌场出资：允许透支（余额变负 = 赌场亏钱）
+    player.save()
+    house.save()
+    credit_manager.save()
+    return {
+        "status": "success",
+        "message": f"已向 {player.pid} 注资 {amount} 积分（须归还）",
+        "injection_id": injection.injection_id,
+        "amount": amount,
+        "player_credits": player.credits,
+        "casino_credits": house.credits,
+        "injection_outstanding": credit_manager.outstanding_injection(player.pid),
+    }
+
+
+def repay_injection(player, amount=None):
+    """玩家归还注资（全额或部分，优先归还最早一笔）：玩家 -paid、赌场账户 +paid。"""
+    from . import house as house_mod
+
+    player_name = player.pid
+    active = credit_manager.active_injections(player_name)
+    if not active:
+        return {"status": "error", "message": "没有待归还的注资"}
+
+    total = sum(i.amount for i in active)
+    pay_total = total if amount is None else float(amount)
+    if pay_total <= 0:
+        return {"status": "error", "message": "归还金额必须为正"}
+    if pay_total > total + 1e-9:
+        return {"status": "error", "message": f"归还金额超过未归还注资（{total:.0f} 积分）"}
+    if pay_total > player.credits:
+        return {"status": "error", "message": f"积分不足，需要 {pay_total:.0f} 积分"}
+
+    remaining = pay_total
+    detail = []
+    for injection in sorted(active, key=lambda i: i.injection_id):
+        if remaining <= 0:
+            break
+        paid = injection.pay(remaining)
+        remaining -= paid
+        detail.append({"injection_id": injection.injection_id, "paid": round(paid, 2)})
+    paid_sum = sum(item["paid"] for item in detail)
+
+    player.deduct(int(round(paid_sum)))
+    house = house_mod.house_player()
+    if house is not None:
+        house.credit(int(round(paid_sum)))
+        house.save()
+    # 已还清的注资不再保留（与借款的清理方式一致）
+    credit_manager.injections[player_name] = [
+        i for i in credit_manager.get_injections(player_name) if i.status != "paid"
+    ]
+    player.save()
+    credit_manager.save()
+
+    return {
+        "status": "success",
+        "message": f"归还注资成功，本次共还 {paid_sum:.0f} 积分",
+        "paid_total": paid_sum,
+        "paid_detail": detail,
+        "injection_outstanding": credit_manager.outstanding_injection(player_name),
+        "remaining_injections": len(credit_manager.active_injections(player_name)),
+        "casino_credits": None if house is None else house.credits,
     }

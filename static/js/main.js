@@ -68,6 +68,16 @@ async function init() {
                 btnAdmin.style.display = "inline-block";
                 btnAdmin.addEventListener("click", () => { location.href = "/admin"; });
             }
+            // 自助重置仅对管理员及以上开放：普通玩家不能自行重置（重置会凭空补足积分）
+            const btnResetTop = document.getElementById("btn-reset");
+            if (btnResetTop) btnResetTop.style.display = "inline-block";
+        }
+
+        // 赌场账户（庄家）提示：后端会拒绝其一切游戏/借贷请求。不提示的话，
+        // 症状就是"界面能点、积分永远不动"，会被误以为页面坏了。
+        if (me.is_super_admin) {
+            showFatal("👑 当前登录的是 <strong>赌场账户（庄家 / 超级管理员）</strong>：不能参与游戏与借贷，" +
+                "仅用于 <a href='/admin'>管理面板</a> 记录赌场盈亏。想试玩请退出后用普通玩家账号登录。");
         }
 
         // 加载游戏菜单
@@ -84,7 +94,7 @@ async function init() {
             location.href = "/login";
         });
         document.getElementById("btn-reset").addEventListener("click", async () => {
-            if (!confirm("确定重置本人积分与所有统计吗？（仅影响当前账号）")) return;
+            if (!confirm("确定重置本人积分与所有统计吗？将同时清空借款、注资与进行中的对局（仅影响当前账号）")) return;
             await Api.post("/api/reset");
             await refreshStats();
             showToast("已重置", "info");
@@ -98,6 +108,7 @@ async function init() {
         document.getElementById("btn-loan-apply").addEventListener("click", doLoanApply);
         document.getElementById("btn-loan-repay").addEventListener("click", doLoanRepay);
         document.getElementById("btn-loan-default").addEventListener("click", doLoanDefault);
+        document.getElementById("btn-injection-repay").addEventListener("click", doInjectionRepay);
     } catch (err) {
         // 后端未启动 / 网络异常 / 页面脚本版本不匹配时给出明确提示
         showFatal("无法加载游戏菜单：" + err.message +
@@ -122,6 +133,13 @@ function buildMenu() {
             );
         }
     }
+    // 德州扑克多人对战房间入口（玩家互相对赌：底池 / 行动顺序 / 边池 / 摊牌）
+    if (typeof openPokerRoom === "function") {
+        menu.append(el("p", { class: "text-secondary small mb-1 mt-2 px-2", text: "♠ 德州扑克（玩家对赌）" }));
+        menu.append(
+            el("div", { class: "menu-item", "data-gid": "poker-room", text: "♠ 德州扑克 · 多人对战", onClick: () => openPokerRoom() })
+        );
+    }
     // 研究入口（非游戏，独立面板）
     menu.append(
         el("div", { class: "menu-item", "data-gid": "research", text: "📊 概率研究", onClick: () => openResearch() })
@@ -129,12 +147,13 @@ function buildMenu() {
 }
 
 function emojiof(gid) {
-    return { baccarat: "🂡", sicbo: "🎲", blackjack: "🂠", roulette: "🎡", poker: "🃏", slots: "🎰", videopoker: "🎴" }[gid] || "🎮";
+    return { baccarat: "🂡", sicbo: "🎲", blackjack: "🂠", roulette: "🎡", poker: "🃏", slots: "🎰", videopoker: "🎴", holdem: "♠" }[gid] || "🎮";
 }
 
 // ---------- 游戏切换 ----------
 function switchGame(gid) {
     if (typeof stopTablePolling === "function") stopTablePolling();   // 离开牌桌时停止轮询
+    if (typeof stopRoomPolling === "function") stopRoomPolling();     // 离开德州房间时停止轮询
     currentGid = gid;
     // 高亮菜单
     document.querySelectorAll(".menu-item").forEach((n) => {
@@ -256,24 +275,31 @@ async function renderLeaderboard() {
             el("th", { text: "玩家" }),
             el("th", { class: "text-end", text: "净收益" }),
             el("th", { class: "text-end", text: "积分" }),
+            el("th", { class: "text-end", text: "欠款" }),
+            el("th", { class: "text-end", title: "赌场注资（未归还）", text: "注资" }),
             el("th", { class: "text-end", text: "总局数" }),
             el("th", { class: "text-end", text: "胜率" }),
             el("th", { class: "text-end", text: "净资产" }))));
         const tb = el("tbody", {});
         const medal = { 1: "🥇", 2: "🥈", 3: "🥉" };
         for (const row of rows) {
+            const injection = row.injection_outstanding || 0;
             tb.append(el("tr", {},
                 el("td", { text: medal[row.rank] || row.rank }),
-                el("td", { text: row.username }),
+                el("td", {}, row.username,
+                    injection > 0 ? el("span", { class: "badge text-bg-warning ms-1", text: "注资中" }) : null),
                 el("td", { class: "text-end fw-bold " + (row.net > 0 ? "text-success" : row.net < 0 ? "text-danger" : ""), text: Num(row.net) }),
                 el("td", { class: "text-end", text: Num(row.credits) }),
+                el("td", { class: "text-end " + (row.outstanding > 0 ? "text-danger" : "text-secondary"), text: Num(Math.round(row.outstanding || 0)) }),
+                el("td", { class: "text-end " + (injection > 0 ? "text-warning fw-bold" : "text-secondary"), text: injection > 0 ? Num(Math.round(injection)) : "—" }),
                 el("td", { class: "text-end", text: row.games_played }),
                 el("td", { class: "text-end", text: (row.win_rate * 100).toFixed(1) + "%" }),
                 el("td", { class: "text-end" + (row.bankrupt ? " text-danger fw-bold" : ""), text: row.bankrupt ? "⚠️ 破产" : Num(Math.round(row.equity)) })));
         }
         tbl.append(tb);
         box.append(el("div", { class: "table-responsive" }, tbl));
-        box.append(el("div", { class: "text-secondary small mt-2", text: "按净收益排序；净资产 = 积分 − 欠款。" }));
+        box.append(el("div", { class: "text-secondary small mt-2",
+            text: "排序规则：有未归还赌场注资的玩家一律排在没有注资的玩家之后，组内按净收益降序；净资产 = 积分 − 欠款 − 未归还注资。" }));
     } catch (e) {
         box.append(el("div", { class: "text-danger small", text: "加载排行榜失败：" + e.message }));
     }
@@ -331,6 +357,23 @@ async function refreshLoanStatus() {
         } else {
             box.append(el("div", { class: "small text-secondary mb-2", text: "净资产（积分−欠款）：" + equity + " 积分" }));
         }
+        // 赌场注资（须归还）：未归还期间排行榜后置
+        const injSummary = document.getElementById("injection-summary");
+        if (injSummary) {
+            const injOutstanding = Math.round(r.injection_outstanding || 0);
+            injSummary.innerHTML = "";
+            if (injOutstanding > 0) {
+                injSummary.className = "small text-warning mb-1";
+                injSummary.append(el("div", { text: "未归还注资：" + Num(injOutstanding) + " 积分（归还后才会恢复正常排名）" }));
+                for (const x of (r.injections || []).filter((it) => it.status !== "paid")) {
+                    injSummary.append(el("div", { class: "text-secondary",
+                        text: "#" + x.injection_id + "  " + Math.round(x.amount) + " 积分 · " + x.start_date + " · 未归还" }));
+                }
+            } else {
+                injSummary.className = "small text-secondary mb-1";
+                injSummary.textContent = "当前没有未归还的赌场注资。";
+            }
+        }
         // 借款列表
         if (loans.length) {
             box.append(el("div", { class: "small fw-semibold mb-1", text: "借款记录（共 " + loans.length + " 笔）：" }));
@@ -376,6 +419,22 @@ async function doLoanDefault() {
     const r = await Api.post("/api/loan/default", {});
     if (r.status !== "default") return showToast(r.message || "操作失败", "error");
     showToast(r.message || "已触发违约", "error");
+    await refreshLoanStatus();
+    await refreshStats();
+}
+
+async function doInjectionRepay() {
+    // 归还赌场注资（全额或部分）。注意：init() 在注册 btn-injection-repay 监听器时
+    // 按名引用本函数——它必须保持在 main.js 顶层（函数声明会被提升），一旦漏写，
+    // 运行时 ReferenceError 会中断 init，导致积分不刷新、按钮全部失灵。
+    const repayInput = document.getElementById("injection-repay-amount");
+    const repayVal = repayInput ? parseInt(repayInput.value, 10) : NaN;
+    const body = {};
+    if (Number.isFinite(repayVal) && repayVal > 0) body.amount = repayVal;   // 部分归还
+    const r = await Api.post("/api/loan/repay-injection", body);
+    if (r.status !== "success") return showToast(r.message || "归还失败", "error");
+    showToast(r.message || "归还注资成功", "success");
+    if (repayInput) repayInput.value = "";
     await refreshLoanStatus();
     await refreshStats();
 }

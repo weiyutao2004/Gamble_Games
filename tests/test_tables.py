@@ -317,9 +317,10 @@ def test_logout_marks_offline_but_bet_stands(two_clients, frozen_tables):
     assert "bob" in manager.get("baccarat").results
 
 
-def test_reset_drops_pending_table_bets(client, frozen_tables):
+def test_reset_drops_pending_table_bets(client, frozen_tables, admin_client):
     assert _bet(client, "banker", 500).status_code == 200
-    assert client.post("/api/reset").status_code == 200
+    # 重置已收归管理员专属（普通玩家不能自助重置）
+    assert admin_client.post("/api/admin/users/alice/reset").status_code == 200
     assert _credits(client) == INITIAL
     st = _state(client)
     assert st["table"]["my_bet"] is None and st["table"]["total_bet"] == 0

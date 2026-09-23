@@ -26,6 +26,8 @@ import time
 import traceback
 
 from . import config
+from . import house as house_mod
+from . import users as users_mod
 from .concurrency import state_lock
 from .games import get_registry
 from .lending import credit_manager
@@ -118,6 +120,8 @@ class Table:
             player.credit(result.amount)                       # 入账：本金 + 派彩
             player.record_result(self.gid, stake["bet"], result.amount)
             player.save()
+            # 赌场账本镜像：本局玩家净收益 net -> 赌场账户 -net（赌场账户不存在时自动跳过）
+            house_mod.post_player_result(result.amount - result.total_bet)
             results[username] = {
                 "pick": stake["pick"],
                 "pick_name": self.pick_name(stake["pick"]),
@@ -284,6 +288,9 @@ class TableManager:
         with state_lock:
             self._check_open(table, at)
             player = players.get(username)
+            if users_mod.is_super_admin(username):
+                # 赌场账户（庄家）不下注：它的积分是赌场盈亏账本，不能进牌桌
+                raise TableError("赌场开设者账号仅用于记录赌场盈亏，不能参与牌桌下注")
             if credit_manager.is_bankrupt(player):
                 raise TableError("您已资不抵债（破产），请先偿还部分欠款后再下注")
             try:

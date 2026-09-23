@@ -30,7 +30,7 @@ def test_games_menu(client):
     data = client.get("/api/games").get_json()
     assert data["ok"] is True
     gids = {g["id"] for g in data["games"]}
-    assert gids == {"baccarat", "sicbo", "blackjack", "roulette", "poker", "slots", "videopoker"}
+    assert gids == {"baccarat", "sicbo", "blackjack", "roulette", "poker", "slots", "videopoker", "holdem"}
     for g in data["games"]:
         assert g["name"] and g["min_bet"] > 0
 
@@ -157,13 +157,17 @@ def test_roulette_straight_deterministic(fresh_env):
     assert data["player"]["win_rate"] == 1.0
 
 
-def test_reset_all(client):
+def test_reset_all(client, admin_client):
     _play(client, "poker", 100)
     assert client.get("/api/stats").get_json()["player"]["games_played"] == 1
-    p = client.post("/api/reset", json={}).get_json()["player"]
+    # 重置已收归管理员专属（普通玩家不能自助重置，防止"洗白搬分"）
+    body = admin_client.post("/api/admin/users/alice/reset").get_json()
+    assert body["ok"] is True
+    p = client.get("/api/stats").get_json()["player"]
     assert p["credits"] == INITIAL
     assert p["games_played"] == 0
-    assert client.get("/api/stats").get_json()["player"]["credits"] == INITIAL
+    # 普通玩家自助重置被拒
+    assert client.post("/api/reset", json={}).status_code == 403
 
 
 def test_bet_more_than_balance_rejected(client):

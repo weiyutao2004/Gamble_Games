@@ -14,7 +14,7 @@ import os
 import tempfile
 import threading
 
-from .config import INITIAL_CREDITS
+from .config import INITIAL_CREDITS, SUPER_ADMIN_INITIAL_CREDITS
 
 
 # Atomic replacement prevents truncated JSON; the lock also avoids Windows
@@ -41,6 +41,24 @@ def _sanitize_stats(raw) -> dict:
             if not isinstance(value, bool) and isinstance(value, (int, float)):
                 table[key] = int(value)
     return table
+
+
+def _initial_credits(username: str) -> int:
+    """该账号“全新存档”时的初始积分。
+
+    - 普通玩家 / 管理员 = INITIAL_CREDITS（系统赠币，不计入赌场盈亏）
+    - 超级管理员（赌场开设者）= SUPER_ADMIN_INITIAL_CREDITS(0)：赌场账户从零开始记盈亏，
+      之后可以被扣成负数（赌场亏钱），因此存档里必须允许负的 credits。
+
+    这里延迟导入 users（users 只依赖 config），避免与账号表的循环依赖。
+    """
+    try:
+        from . import users as users_mod
+        if users_mod.is_super_admin(username):
+            return SUPER_ADMIN_INITIAL_CREDITS
+    except ImportError:              # 账号模块不可用时按普通玩家处理
+        pass
+    return INITIAL_CREDITS
 
 
 class Player:
@@ -101,9 +119,12 @@ class Player:
         """落盘该玩家存档（委托 PlayerStore 的原子写）。"""
         _atomic_write(_player_file(self.pid), json.dumps(self.to_dict(), ensure_ascii=False, indent=2))
 
-    def reset(self):
-        """重置为初始状态"""
-        self.credits = INITIAL_CREDITS
+    def reset(self, credits: int | None = None):
+        """重置为初始状态。
+
+        credits 省略时按账号类型取初始积分（超级管理员=0，见 _initial_credits）。
+        """
+        self.credits = _initial_credits(self.pid) if credits is None else int(credits)
         self.stats = _zero_stats()
         self.by_game = {}
 
@@ -171,12 +192,12 @@ class PlayerStore:
 
     # ---------------- 读取 ----------------
     def get(self, username: str) -> Player:
-        """取该用户的 Player；无存档则初始化新档（初始积分）。"""
+        """取该用户的 Player；无存档则初始化新档（按账号类型发放初始积分）。"""
         _migrate_legacy_save()
         with self._lock:
             player = self._players.get(username)
             if player is None:
-                player = self._load(username) or Player(pid=username)
+                player = self._load(username) or Player(credits=_initial_credits(username), pid=username)
                 self._players[username] = player
             return player
 
@@ -187,8 +208,10 @@ class PlayerStore:
             return None
         if not isinstance(data, dict):
             return None
-        credits = data.get("credits", INITIAL_CREDITS)
-        p = Player(credits=credits if isinstance(credits, int) else INITIAL_CREDITS, pid=username)
+        credits = data.get("credits", _initial_credits(username))
+        if isinstance(credits, bool) or not isinstance(credits, int):
+            credits = _initial_credits(username)          # 损坏/缺失 -> 按账号类型兜底
+        p = Player(credits=credits, pid=username)
         p.stats = _sanitize_stats(data)
         by_game = data.get("by_game")
         p.by_game = {gid: _sanitize_stats(table) for gid, table in by_game.items()} if isinstance(by_game, dict) else {}
@@ -199,9 +222,13 @@ class PlayerStore:
         _atomic_write(_player_file(player.pid), json.dumps(player.to_dict(), ensure_ascii=False, indent=2))
 
     # ---------------- 重置 ----------------
-    def reset(self, player: Player) -> Player:
-        """重置该玩家积分统计并清空其借款，落盘新档。"""
-        player.reset()
+    def reset(self, player: Player, credits: int | None = None) -> Player:
+        """重置该玩家积分统计并清空其借款/注资，落盘新档。
+
+        credits 省略时按账号类型取初始积分（超级管理员 = 0，赌场账本从零开始）。
+        注意：重置补足的积分属于“系统赠币”，不计入赌场账本（见 casino/house.py 的说明）。
+        """
+        player.reset(credits)
         # Delayed import prevents the store/lending module import cycle.
         from .lending import credit_manager
         credit_manager.clear_all(player.pid)

@@ -37,7 +37,7 @@ _lock = threading.Lock()
 _save_lock = threading.Lock()
 _cache = None          # {"user_key(小写)": {"username":..., "password_hash":..., "role":..., ...}}
 
-_VALID_ROLES = ("player", "admin")
+_VALID_ROLES = ("player", "admin", "superadmin")
 
 
 class AuthError(Exception):
@@ -178,53 +178,70 @@ def is_admin(username: str) -> bool:
     return user is not None and user.get("role") == "admin"
 
 
-def promote_to_admin(username: str) -> bool:
-    """将指定用户提升为管理员（线程安全）。成功返回 True，用户不存在返回 False。"""
+def is_super_admin(username: str) -> bool:
+    """指定用户名是否超级管理员（赌场开设者 / 庄家，持有赌场账户）。"""
+    user = get_user(username)
+    return user is not None and user.get("role") == "superadmin"
+
+
+def is_admin_or_above(username: str) -> bool:
+    """管理员或超级管理员（管理面板所有接口的最低门槛）。"""
+    user = get_user(username)
+    return user is not None and user.get("role") in ("admin", "superadmin")
+
+
+def set_role(username: str, role: str) -> bool:
+    """设置用户角色（线程安全）。用户不存在返回 False；非法角色抛 AuthError。
+
+    超级管理员（赌场开设者）**不可被降级**：他持有赌场账本，降级会让账本失去主人。
+    """
+    role = _validate_role(role)
     if not isinstance(username, str):
         return False
     with _lock:
         users = _load()
-        key = username.strip().lower()
-        user = users.get(key)
+        user = users.get(username.strip().lower())
         if user is None:
             return False
-        user["role"] = "admin"
+        if user.get("role") == "superadmin" and role != "superadmin":
+            return False
+        user["role"] = role
         _save()
         return True
+
+
+def promote_to_admin(username: str) -> bool:
+    """将指定用户提升为管理员（超级管理员账号保持不变）。成功返回 True。"""
+    if not isinstance(username, str):
+        return False
+    user = get_user(username)
+    if user is None or user.get("role") == "superadmin":
+        return False
+    return set_role(username, "admin")
 
 
 def demote_from_admin(username: str) -> bool:
-    """将指定用户从管理员降级为普通玩家。成功返回 True，用户不存在/已是普通玩家返回 False。"""
+    """将管理员降级为普通玩家。成功 True；不存在 / 不是管理员 / 是超级管理员返回 False。"""
     if not isinstance(username, str):
         return False
-    with _lock:
-        users = _load()
-        key = username.strip().lower()
-        user = users.get(key)
-        if user is None:
-            return False
-        if user.get("role") != "admin":
-            return False
-        user["role"] = "player"
-        _save()
-        return True
+    user = get_user(username)
+    if user is None or user.get("role") != "admin":
+        return False
+    return set_role(username, "player")
 
 
-def ensure_admin_user(username: str, password: str, reset_password: bool = False) -> dict:
-    """保证指定管理员账号存在；返回用户信息 dict（含本次所做的动作标记）。
+def _ensure_role_user(username: str, password: str, role: str, reset_password: bool = False) -> dict:
+    """保证指定角色的账号存在；返回 {"username","role","created","promoted","password_reset"}。
 
-    启动引导规则（同时防止"抢注 admin 用户名"提权）：
-    - 账号不存在             -> 创建为 admin（密码取传入值）
-    - 账号存在但不是 admin   -> 提升为 admin **并同步密码**（否则抢注者可白拿管理权限）
-    - 账号已是 admin         -> 默认保留其现有密码；仅 reset_password=True 时才重置
-
-    返回值：
-        {"username":..., "role": "admin", "created": bool,
-         "promoted": bool, "password_reset": bool}
+    启动引导规则（同时防止“抢注 admin 用户名”提权）：
+    - 账号不存在          -> 创建为目标角色（密码取传入值）
+    - 账号存在但角色不同  -> 改角色 **并同步密码**（否则抢注者可白拿权限）
+    - 账号已是目标角色    -> 默认保留其现有密码；仅 reset_password=True 时才重置
+    - 账号已是超级管理员  -> 角色保持 superadmin（最高权限不下调），仅按需重置密码
     """
     username = validate_username(username)
     password = validate_password(password)
-    role = _validate_role("admin")
+    target = _validate_role(role)
     created = promoted = password_reset = False
     with _lock:
         users = _load()
@@ -233,16 +250,23 @@ def ensure_admin_user(username: str, password: str, reset_password: bool = False
             users[key] = {
                 "username": username,
                 "password_hash": generate_password_hash(password),
-                "role": role,
+                "role": target,
                 "created_at": datetime.now().isoformat(timespec="seconds"),
             }
             created = password_reset = True
             _save()
         else:
             user = users[key]
-            if user.get("role") != "admin":
-                # 抢注场景：同名账号不是管理员 -> 提权并强制换回配置密码
-                user["role"] = "admin"
+            current = user.get("role", "player")
+            if current == "superadmin":
+                target = "superadmin"              # 最高权限不下调
+                if reset_password:
+                    user["password_hash"] = generate_password_hash(password)
+                    password_reset = True
+                    _save()
+            elif current != target:
+                # 抢注场景：同名账号角色不对 -> 改角色并强制换回配置密码
+                user["role"] = target
                 user["password_hash"] = generate_password_hash(password)
                 promoted = password_reset = True
                 _save()
@@ -252,11 +276,21 @@ def ensure_admin_user(username: str, password: str, reset_password: bool = False
                 _save()
     return {
         "username": username,
-        "role": "admin",
+        "role": target,
         "created": created,
         "promoted": promoted,
         "password_reset": password_reset,
     }
+
+
+def ensure_admin_user(username: str, password: str, reset_password: bool = False) -> dict:
+    """保证管理员账号存在（引导规则见 _ensure_role_user）。"""
+    return _ensure_role_user(username, password, "admin", reset_password)
+
+
+def ensure_super_admin(username: str, password: str, reset_password: bool = False) -> dict:
+    """保证超级管理员（赌场开设者）账号存在。"""
+    return _ensure_role_user(username, password, "superadmin", reset_password)
 
 
 def delete_user(username: str) -> bool:
