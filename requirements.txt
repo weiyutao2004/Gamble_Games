@@ -1,0 +1,7 @@
+# ===== 赌场游戏模拟器 运行时依赖 =====
+flask>=3.0.0
+waitress>=3.0.0    # production WSGI server (python serve.py)
+
+# ===== 开发/测试可选依赖（发布时可不安装） =====
+pytest>=8.0.0       # 后端单元测试
+# node                  # 前端冒烟测试(静态/js/frontend_smoke.mjs)需 Node.js，非 Python 依赖
