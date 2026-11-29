@@ -42,8 +42,8 @@ SUPER_ADMIN_RESET_PASSWORD_ON_START = True
 # 赌场账户的初始积分（0 = 从零开始记盈亏；重置 / 删档后仍回到该值，不会变成玩家初始积分）
 SUPER_ADMIN_INITIAL_CREDITS = 0
 
-# Flask session 签名密钥（仅学习用途；正式部署请改成随机长字符串）
-SECRET_KEY = "casino-demo-secret"
+# API JSON 请求上限，Waitress 和 Flask 使用同一个值。
+MAX_REQUEST_BODY = 16 * 1024
 
 # 全局默认上下注限额（各游戏可在类中覆盖；None 表示不设上限）
 DEFAULT_MIN_BET = 10

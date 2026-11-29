@@ -54,7 +54,7 @@ def simulate(game_id, options, n=1000, bet=10, seed=None):
         std          每局净收益的样本标准差
         ev_ci95      平均EV的95%置信区间半径（±1.96σ/√n）
         max_drawdown 累计净收益路径上的最大回撤（峰值−谷值，积分）
-        path         降采样后的累计净收益路径（≤200 点，供前端画曲线）
+        path         降采样后的累计净收益路径（供前端画曲线）
     """
     registry = get_registry()
     game = registry.get(game_id)
@@ -71,12 +71,13 @@ def simulate(game_id, options, n=1000, bet=10, seed=None):
     sim = type(game)(seed=sim_seed)
     wins = pushes = 0
     total_return = 0.0
-    nets = []
+    mean = variance_sum = 0.0
     cum = 0.0
-    cum_path = [0.0]
+    path = [0.0]
+    sample_step = max(1, (n + 1) // 200)
     cur_peak = 0.0
     max_dd = 0.0
-    for _ in range(n):
+    for count in range(1, n + 1):
         result = sim.play(bet, dict(options))
         net = result.amount - bet
         if result.won:
@@ -84,9 +85,12 @@ def simulate(game_id, options, n=1000, bet=10, seed=None):
         elif result.amount == bet:
             pushes += 1                     # 平局（退还本金，净收益 0）
         total_return += result.amount
-        nets.append(net)
+        delta = net - mean
+        mean += delta / count
+        variance_sum += delta * (net - mean)
         cum += net
-        cum_path.append(cum)
+        if count % sample_step == 0:
+            path.append(round(cum, 3))
         if cum > cur_peak:
             cur_peak = cum
         dd = cur_peak - cum
@@ -96,14 +100,9 @@ def simulate(game_id, options, n=1000, bet=10, seed=None):
     avg_return = total_return / n
     ev = avg_return - bet
     win_rate = wins / n
-    mean = sum(nets) / n
-    var = sum((x - mean) ** 2 for x in nets) / (n - 1) if n > 1 else 0.0
+    var = variance_sum / (n - 1) if n > 1 else 0.0
     std = var ** 0.5
     ci95 = 1.96 * std / (n ** 0.5)
-
-    # 路径降采样（≤200 点）供前端绘制累计净收益曲线
-    step = max(1, len(cum_path) // 200)
-    path = [round(cum_path[k], 3) for k in range(0, len(cum_path), step)]
 
     return {
         "game": game_id, "game_name": GAME_NAMES.get(game_id, game_id),
@@ -157,13 +156,16 @@ def streaks(game_id, options=None, n=10000, bet=10, seed=None):
     for _ in range(n):
         result = sim.play(bet, dict(options))
         if result.won:
+            if cur:
+                hist[cur] = hist.get(cur, 0) + 1
             cur = 0
         else:
             losses += 1
             cur += 1
-            hist[cur] = hist.get(cur, 0) + 1
             if cur > max_streak:
                 max_streak = cur
+    if cur:
+        hist[cur] = hist.get(cur, 0) + 1
 
     q = losses / n                                  # 实测单局失败率
     seg_count = sum(hist.values())                  # 连败段总数

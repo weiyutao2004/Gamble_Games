@@ -43,7 +43,7 @@ def _sanitize_stats(raw) -> dict:
     return table
 
 
-def _initial_credits(username: str) -> int:
+def initial_credits(username: str) -> int:
     """该账号“全新存档”时的初始积分。
 
     - 普通玩家 / 管理员 = INITIAL_CREDITS（系统赠币，不计入赌场盈亏）
@@ -122,9 +122,9 @@ class Player:
     def reset(self, credits: int | None = None):
         """重置为初始状态。
 
-        credits 省略时按账号类型取初始积分（超级管理员=0，见 _initial_credits）。
+        credits 省略时按账号类型取初始积分（超级管理员=0，见 initial_credits）。
         """
-        self.credits = _initial_credits(self.pid) if credits is None else int(credits)
+        self.credits = initial_credits(self.pid) if credits is None else int(credits)
         self.stats = _zero_stats()
         self.by_game = {}
 
@@ -197,7 +197,7 @@ class PlayerStore:
         with self._lock:
             player = self._players.get(username)
             if player is None:
-                player = self._load(username) or Player(credits=_initial_credits(username), pid=username)
+                player = self._load(username) or Player(credits=initial_credits(username), pid=username)
                 self._players[username] = player
             return player
 
@@ -208,9 +208,9 @@ class PlayerStore:
             return None
         if not isinstance(data, dict):
             return None
-        credits = data.get("credits", _initial_credits(username))
+        credits = data.get("credits")
         if isinstance(credits, bool) or not isinstance(credits, int):
-            credits = _initial_credits(username)          # 损坏/缺失 -> 按账号类型兜底
+            credits = initial_credits(username)          # 损坏/缺失 -> 按账号类型兜底
         p = Player(credits=credits, pid=username)
         p.stats = _sanitize_stats(data)
         by_game = data.get("by_game")

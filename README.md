@@ -45,7 +45,7 @@ python -m venv .venv
 # Linux / macOS:
  source .venv/bin/activate
 
-# 2. 安装运行时依赖
+# 2. 安装开发与测试依赖
 python -m pip install -r requirements.txt
 
 # 3. 启动
@@ -55,25 +55,47 @@ python app.py
 http://127.0.0.1:5000
 ```
 
-### 生产模式 / 局域网演示
+### 小型服务器部署（Waitress + HTTPS）
 
-开发时仍可使用 `python app.py`。若要以 Waitress 在后台稳定运行，请使用：
+在服务器的项目目录创建虚拟环境，只安装运行时依赖：
 
-```powershell
-# 仅本机访问
-.\start-prod.ps1
-
-# 仅限可信局域网；每位访问者各自注册账号，积分、借贷与牌局彼此隔离
-.\start-prod.ps1 -Lan
+```bash
+python -m venv .venv
+.venv/bin/python -m pip install --no-cache-dir -r requirements-prod.txt
 ```
 
-也可直接运行 `python serve.py --host 0.0.0.0 --port 8080 --threads 8`。对外服务前请设置随机的 `CASINO_SECRET_KEY` 环境变量。
+在服务管理器或权限受限的环境文件里设置以下变量。用 `openssl rand -hex 32` 生成会话密钥，重启时沿用同一密钥。管理员密码可以用密码管理器生成和保存。
+
+| 环境变量 | 用途 |
+| --- | --- |
+| `CASINO_SECRET_KEY` | 会话签名密钥，至少 32 个字符 |
+| `CASINO_ADMIN_PASSWORD` | `admin` 的密码，16–64 个字符 |
+| `CASINO_SUPER_ADMIN_PASSWORD` | `boss` 的密码，16–64 个字符，与普通管理员密码独立 |
+| `CASINO_TRUSTED_PROXY` | 同机 HTTPS 反代使用 `127.0.0.1`，用于识别客户端 IP、公开域名和 HTTPS 协议 |
+
+启动一个 Waitress 进程：
+
+```bash
+CASINO_TRUSTED_PROXY=127.0.0.1 .venv/bin/python serve.py --host 127.0.0.1 --port 5000 --threads 4
+```
+
+把真实域名指向服务器。在 Caddy 中用该域名替换下面的示例域名，由 Caddy 接收公网请求和处理 HTTPS：
+
+```caddyfile
+casino.example.com {
+    reverse_proxy 127.0.0.1:5000
+}
+```
+
+保持应用端口仅监听回环地址。反代应以它观察到的客户端 IP、域名和协议设置转发头。生产会话 Cookie 只通过 HTTPS 发送，进入旧部署的用户需要重新登录。设置完成后，用域名打开登录页验证注册和登录。Windows 同样可在设置环境变量和 HTTPS 反代后用 `start-prod.ps1` 启动。
+
+默认上限为 4 个工作线程、32 条连接、16 KiB 请求体，每次模拟最多 50,000 局。同一时刻允许进行一个模拟和一个登录或注册操作。登录与注册合计每来源 IP 每分钟最多 12 次。账号存档和进行中的牌桌依赖进程内状态与本地 JSON，请保持单进程运行，并备份 `data/`。启用临时开发服务器前请使用独立的开发副本。
 
 （可选）运行测试 —— 后端用 `pytest`（见 `requirements.txt` 开发依赖段），前端用 Node 跑零依赖冒烟脚本：
 
 ```bash
 python -m pip install pytest
-python -m pytest tests -v          # 178 个用例：游戏逻辑 / API 资金流 / 账号 / 多玩家隔离 / 管理员 / 注资与赌场账本 / 多人牌桌 / 德州扑克（对庄 + 多人对战）
+python -m pytest tests -v          # 用例覆盖：游戏逻辑 / API 资金流 / 账号 / 多玩家隔离 / 管理员 / 注资与赌场账本 / 多人牌桌 / 德州扑克（对庄 + 多人对战）
 node tests/frontend_smoke.mjs      # 前端冒烟（需 Node.js 18+，无需 npm 安装任何包）
 python tests/http_smoke_tables.py  # 多人牌桌真 HTTP 冒烟（waitress + 真实时钟，约 25s）
 ```
@@ -89,36 +111,16 @@ python tests/http_smoke_tables.py  # 多人牌桌真 HTTP 冒烟（waitress + �
 ### 账号与隔离
 
 - 打开页面即进入 `/login`；注册后自动登录，之后所有游戏 / 借贷 / 统计接口都以**当前会话**为准（不再传 `player_name`）；
-- 每位玩家拥有独立存档 `data/players/<用户名>.json` 与**独立的游戏实例**：两人同时玩 21 点也不会互相串局（旧版共用实例的 bug 已由 `tests/test_isolation.py` 锁定）；
+- 每位玩家拥有独立存档 `data/players/<用户名>.json` 与**独立的多步对局实例**：两人同时玩 21 点也不会互相串局（旧版共用实例的 bug 已由 `tests/test_isolation.py` 锁定）；
 - 用户名 2~16 字符（中文 / 字母 / 数字 / `_` / `-`），大小写不敏感查重，并排除 Windows 保留名（`CON`、`NUL` 等）；
 - 密码使用 werkzeug `pbkdf2` 哈希存储，**不保存明文**。
 
 ### 管理员账号（启动自动引导，无需手动跑脚本）
 
-应用启动时 `app.create_app()` 会自动调用 `casino.users.ensure_admin_user`：
-
-| 场景 | 行为 |
-| --- | --- |
-| 账号不存在 | 创建为管理员 |
-| 账号已存在但不是管理员（“抢注”） | **提权为管理员并同步重置密码**（否则抢注者白拿管理权限） |
-| 已是管理员 | 保留其现有密码（除非显式要求重置） |
-
-默认账号与密码统一在 **`casino/config.py`** 里配置（改完重启生效）：
-
-```python
-ADMIN_USERNAME = "admin"
-ADMIN_PASSWORD = "Admin@2024"          # 正式部署请改成自己的强密码
-SUPER_ADMIN_USERNAME = "boss"
-SUPER_ADMIN_PASSWORD = "Boss@2024"     # 赌场开设者（每次启动同步为该值）
-```
-
-> 想在服务运行期间单独校正密码，可运行 `python scripts/create_admin.py --reset-password`（超管加 `--super`；可选，非必需）。
+生产启动时按环境变量为 `admin` 和 `boss` 创建账号或更新密码。现有账号和存档保留，密码改变后旧会话会失效。开发启动默认使用 `casino/config.py` 中的本地演示账号和密码。
 
 ### 超级管理员 = 赌场开设者（角色 `superadmin`）
 
-启动时同样自动引导超管账号（默认 `boss` / `Boss@2024`，在 `casino/config.py` 配置）。
-**每次启动都会把超管密码同步为配置值**（`SUPER_ADMIN_RESET_PASSWORD_ON_START = True`）——
-赌场账户是系统账号，保证 config 里写的账号密码永远能登录（历史残留的旧密码会被覆盖）。
 角色分三级：`player` < `admin` < `superadmin`，其中超管就是**赌场本身**：
 
 - 初始 **0 积分**，游戏过程中余额**可正可负**：玩家赢钱 → 赌场账户减少（可为负），玩家输钱 → 赌场账户增加；
@@ -184,12 +186,7 @@ SUPER_ADMIN_PASSWORD = "Boss@2024"     # 赌场开设者（每次启动同步为
 
 **Q1：启动时提示 `WARNING: This is a development server. Do not use it in a production deployment...`，正常吗？**
 
-正常。这是 Flask 对**开发服务器**的例行提醒，可忽略。若需更“生产级”方式：
-
-```bash
-python -m pip install waitress
-waitress-serve --listen=127.0.0.1:5000 app:app
-```
+这是 Flask 开发服务器的提示。本地调试请用 `python app.py`。对外服务请参考上文的 Waitress 和 HTTPS 部署方式。
 
 **Q2：页面能打开但游戏菜单“点不动” / 无菜单项？**
 
@@ -217,7 +214,7 @@ Gamblev4/
 ├── app.py                     # Flask 入口：首页 / 登录页 / 管理页 + 启动引导管理员与超管（赌场账户）
 ├── serve.py                   # 生产入口（waitress 多线程）
 ├── start.ps1 / start-prod.ps1 # ★ Windows 一键启动（开发 / 生产）
-├── requirements.txt           # 运行时依赖(+)开发可选依赖
+├── requirements.txt           # 开发依赖，包含 requirements-prod.txt
 ├── README.md
 ├── scripts/
 │   └── create_admin.py        # （可选）手动创建/校正管理员账号
@@ -344,7 +341,7 @@ Gamblev4/
 
 **多笔借款**：每笔借款有独立编号与期限（默认年化 18%），累计欠款 = 所有未结清借款的本金 + 利息 + 违约罚息之和。
 
-**还款**：支持 **全额** 或 **部分** 偿还。留空 `amount` 为全额；指定金额则**优先偿还最早一笔**，内部顺序为 罚息 → 利息 → 本金。
+**还款**：支持 **全额** 或 **部分** 偿还。部分还款以整数积分为单位，全额还款时不足 1 分的尾数向上取整。留空 `amount` 为全额；指定金额则**优先偿还最早一笔**，内部顺序为 罚息 → 利息 → 本金。
 
 **破产结算**：
 - `净资产 = 当前积分 − 累计欠款`；

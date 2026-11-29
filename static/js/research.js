@@ -8,7 +8,7 @@
    4) 21点策略对比：四种玩家策略（含完整基本策略+Double）的庄家优势对比
    5) 连败分布：连败长度直方图 + 理论频次与 ≥k 连败概率对照
    6) 凯利公式：正期望下的最优下注比例（full/half Kelly）
-   7) 电子梭哈分析：穷举 C(52,5) 概率表 + 策略蒙特卡洛 RTP 对比
+   7) 电子梭哈分析：五张牌组合概率表 + 策略蒙特卡洛 RTP 对比
    数据来自 GET /api/research/<topic>；本模块只读不改玩家状态。
    ============================================================ */
 console.log("[casino] research.js loaded");
@@ -496,9 +496,9 @@ function buildVideopokerForm(pane) {
 
     // Section A：解析概率表（自动加载）
     const probSection = el("div", { class: "edge-card mb-3" });
-    probSection.append(el("div", { class: "card-header fw-bold", text: "📐 初始发牌概率与解析 EV（穷举 C(52,5)）" }));
+    probSection.append(el("div", { class: "card-header fw-bold", text: "📐 初始发牌概率与解析 EV" }));
     const probBody = el("div", { class: "card-body py-2" });
-    probBody.append(el("div", { class: "small text-secondary", text: "加载中……（首次穷举约需数秒）" }));
+    probBody.append(el("div", { class: "small text-secondary", text: "加载中……" }));
     probSection.append(probBody);
     pane.append(probSection);
 

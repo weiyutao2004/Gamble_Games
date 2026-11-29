@@ -1,5 +1,6 @@
 """Production entry point for the Flask application, using waitress."""
 import argparse
+from ipaddress import ip_address
 import os
 import socket
 import sys
@@ -55,13 +56,36 @@ def main(argv=None):
     try:
         from waitress import serve as waitress_serve
     except ImportError:
-        print("缺少 waitress，请先运行：python -m pip install -r requirements.txt", file=sys.stderr)
+        print("缺少 waitress，请先运行：python -m pip install -r requirements-prod.txt", file=sys.stderr)
         return 1
-    from app import create_app
-    app = create_app()
-    app.debug = False
+    from app import create_production_app
+    from casino.config import MAX_REQUEST_BODY
+
+    proxy = _env("CASINO_TRUSTED_PROXY", None)
+    if proxy is not None:
+        try:
+            ip_address(proxy)
+        except ValueError:
+            print("CASINO_TRUSTED_PROXY 必须为单个反向代理 IP 地址", file=sys.stderr)
+            return 1
+    try:
+        app = create_production_app()
+    except ValueError as exc:
+        print(exc, file=sys.stderr)
+        return 1
     print(build_banner(args.host, args.port, args.threads), flush=True)
-    waitress_serve(app, host=args.host, port=args.port, threads=args.threads, ident="Casino Simulator")
+    proxy_options = {}
+    if proxy is not None:
+        proxy_options = {
+            "trusted_proxy": proxy,
+            "trusted_proxy_headers": {"x-forwarded-for", "x-forwarded-host", "x-forwarded-proto"},
+        }
+    waitress_serve(
+        app, host=args.host, port=args.port, threads=args.threads, ident="Casino Simulator",
+        max_request_body_size=MAX_REQUEST_BODY, max_request_header_size=16 * 1024,
+        connection_limit=32, backlog=32, channel_timeout=30, cleanup_interval=10,
+        outbuf_overflow=128 * 1024, **proxy_options,
+    )
     return 0
 
 

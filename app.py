@@ -16,9 +16,28 @@
   同步为配置值（SUPER_ADMIN_RESET_PASSWORD_ON_START）。
 - 超管账号初始积分为 0、允许为负，代表赌场盈亏账本（见 casino/house.py）。
 """
-from flask import Flask, abort, redirect, render_template, session
+import os
+from math import isfinite
+from secrets import token_hex
 
-from casino.routes import bp as api_bp
+from flask import Flask, abort, redirect, render_template, request
+from flask.json.provider import DefaultJSONProvider
+
+from casino.routes.api import bp as api_bp, session_username
+
+
+def _finite_number(raw):
+    number = float(raw)
+    if not isfinite(number):
+        raise ValueError("Expected a finite JSON number")
+    return number
+
+
+class CasinoJSONProvider(DefaultJSONProvider):
+    def loads(self, s, **kwargs):
+        kwargs.setdefault("parse_float", _finite_number)
+        kwargs.setdefault("parse_constant", _finite_number)
+        return super().loads(s, **kwargs)
 
 
 def admin_credentials() -> tuple:
@@ -80,8 +99,27 @@ def create_app(rng_seed: int | None = None, bootstrap_admin: bool = True) -> Fla
     room_manager.start()
 
     app = Flask(__name__)
-    app.secret_key = config.SECRET_KEY
+    app.json = CasinoJSONProvider(app)
+    app.config.update(
+        SECRET_KEY=token_hex(32),
+        SESSION_COOKIE_SAMESITE="Lax",
+        MAX_CONTENT_LENGTH=config.MAX_REQUEST_BODY,
+    )
     app.register_blueprint(api_bp)
+
+    @app.after_request
+    def protect_response(response):
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["X-Frame-Options"] = "DENY"
+        response.headers["Referrer-Policy"] = "same-origin"
+        response.headers["Content-Security-Policy"] = (
+            "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+            "img-src 'self' data:; object-src 'none'; base-uri 'none'; "
+            "frame-ancestors 'none'; form-action 'self'"
+        )
+        if request.path == "/admin" or request.path.startswith("/api/"):
+            response.headers["Cache-Control"] = "no-store"
+        return response
 
     # 引导管理员账号：不存在则创建；被"抢注"则提权并换回配置密码
     if bootstrap_admin:
@@ -96,7 +134,7 @@ def create_app(rng_seed: int | None = None, bootstrap_admin: bool = True) -> Fla
     @app.get("/login")
     def login_page():
         """登录/注册页；已登录用户直接回大厅"""
-        if session.get("username"):
+        if session_username():
             return redirect("/")
         return render_template("login.html")
 
@@ -105,7 +143,7 @@ def create_app(rng_seed: int | None = None, bootstrap_admin: bool = True) -> Fla
         """管理面板页面；数据由前端调用 /api/admin/* 拉取（接口自带权限校验）"""
         from casino import users
 
-        username = session.get("username")
+        username = session_username()
         if not username:
             return redirect("/login")
         # 管理员与超级管理员（赌场开设者）都放行：is_admin 只认 role=="admin"，
@@ -122,8 +160,42 @@ def create_app(rng_seed: int | None = None, bootstrap_admin: bool = True) -> Fla
     return app
 
 
-app = create_app()
+def production_passwords() -> tuple[str, str]:
+    from casino import config
+
+    admin_password = os.environ.get("CASINO_ADMIN_PASSWORD", "")
+    super_password = os.environ.get("CASINO_SUPER_ADMIN_PASSWORD", "")
+    for name, password in (
+        ("CASINO_ADMIN_PASSWORD", admin_password),
+        ("CASINO_SUPER_ADMIN_PASSWORD", super_password),
+    ):
+        if not 16 <= len(password) <= 64 or password in (config.ADMIN_PASSWORD, config.SUPER_ADMIN_PASSWORD):
+            raise ValueError(f"{name} 必须设置为 16~64 个字符的独立强密码")
+    if admin_password == super_password:
+        raise ValueError("普通管理员和超级管理员必须使用不同的密码")
+    return admin_password, super_password
+
+
+def create_production_app() -> Flask:
+    from casino import config, users
+
+    secret_key = os.environ.get("CASINO_SECRET_KEY", "")
+    if len(secret_key.strip()) < 32:
+        raise ValueError("CASINO_SECRET_KEY 必须设置为至少 32 个字符的随机密钥")
+    admin_password, super_password = production_passwords()
+
+    app = create_app(bootstrap_admin=False)
+    app.config.update(
+        SECRET_KEY=secret_key,
+        SESSION_COOKIE_SECURE=True,
+        PERMANENT_SESSION_LIFETIME=8 * 60 * 60,
+        AUTH_REQUEST_LIMIT=12,
+        RESEARCH_ROUND_LIMIT=50_000,
+    )
+    users.ensure_admin_user(config.ADMIN_USERNAME, admin_password, reset_password=True)
+    users.ensure_super_admin(config.SUPER_ADMIN_USERNAME, super_password, reset_password=True)
+    return app
+
 
 if __name__ == "__main__":
-    # host=0.0.0.0 允许局域网访问；每位玩家需注册/登录后独立游戏
-    app.run(host="0.0.0.0", port=5000, debug=True)
+    create_app().run(host="127.0.0.1", port=5000)

@@ -9,7 +9,7 @@
 - get_registry() 返回"原型"实例：仅用于读取元信息（名称/赔率/规则），无对局状态；
 - get_game(username, gid) 返回"该玩家专属"实例：多步对局状态（黑杰克/电子梭哈的
   self.session）保存在实例内部，必须按玩家隔离，否则两人同时玩会互相串局；
-- 一次性游戏也走专属实例（每人独立 RNG，互不影响随机序列）。
+- 未指定测试种子的一次性游戏共用无状态实例，随机结果由系统随机源生成。
 """
 import threading
 
@@ -64,7 +64,7 @@ def get_registry() -> dict:
 
 
 def get_game(username: str, gid: str):
-    """取该玩家专属的游戏实例；不存在则按原型种子复制一个。
+    """获取游戏实例，多步对局和有固定种子的游戏按玩家隔离。
 
     多步对局（黑杰克/电子梭哈）的状态保存在实例内部，玩家之间互不干扰。
     返回 None 表示游戏 id 不存在。
@@ -72,6 +72,8 @@ def get_game(username: str, gid: str):
     proto = get_registry().get(gid)
     if proto is None:
         return None
+    if not proto.multi_step and proto._seed is None:
+        return proto
     with _pool_lock:
         key = (username, gid)
         inst = _pool.get(key)

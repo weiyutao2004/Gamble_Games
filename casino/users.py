@@ -13,6 +13,7 @@
 会话不在此模块管理：登录态由 Flask session 承载（见 routes/api.py）。
 管理员身份由用户的 role 字段决定，由 routes 层检查。
 """
+import hmac
 import json
 import os
 import re
@@ -38,6 +39,7 @@ _save_lock = threading.Lock()
 _cache = None          # {"user_key(小写)": {"username":..., "password_hash":..., "role":..., ...}}
 
 _VALID_ROLES = ("player", "admin", "superadmin")
+_PASSWORD_METHOD = "pbkdf2:sha256:600000"
 
 
 class AuthError(Exception):
@@ -55,9 +57,11 @@ def _load() -> dict:
         return _cache
     try:
         raw = json.loads(_file().read_text(encoding="utf-8"))
-    except (FileNotFoundError, json.JSONDecodeError, OSError):
+    except FileNotFoundError:
         raw = {}
-    _cache = raw if isinstance(raw, dict) else {}
+    if not isinstance(raw, dict):
+        raise ValueError("账号存档格式无效")
+    _cache = raw
     return _cache
 
 
@@ -94,7 +98,21 @@ def validate_password(password) -> str:
         raise AuthError("密码至少 4 个字符")
     if len(password) > 64:
         raise AuthError("密码最长 64 个字符")
+    try:
+        password.encode()
+    except UnicodeEncodeError:
+        raise AuthError("密码包含无效字符") from None
     return password
+
+
+def session_marker(username: str, secret_key: str) -> str | None:
+    """Bind a signed browser session to the current account and password."""
+    with _lock:
+        user = _load().get(username.lower())
+        if user is None or user["username"] != username:
+            return None
+        password_hash = user["password_hash"]
+    return hmac.digest(secret_key.encode(), password_hash.encode(), "sha256").hex()
 
 
 def _validate_role(role: str) -> str:
@@ -120,7 +138,7 @@ def register(username, password, role="player") -> dict:
             raise AuthError("该用户名已被注册")
         user = {
             "username": username,
-            "password_hash": generate_password_hash(password),
+            "password_hash": generate_password_hash(password, method=_PASSWORD_METHOD),
             "role": role,
             "created_at": datetime.now().isoformat(timespec="seconds"),
         }
@@ -131,11 +149,14 @@ def register(username, password, role="player") -> dict:
 
 def verify_login(username, password) -> dict:
     """校验账号密码；成功返回用户信息字典（含 role），失败抛 AuthError。"""
-    if not isinstance(username, str) or not isinstance(password, str):
-        raise AuthError("账号或密码错误")
+    try:
+        username = validate_username(username)
+        password = validate_password(password)
+    except AuthError:
+        raise AuthError("账号或密码错误") from None
     with _lock:
         users = _load()
-        user = users.get(username.strip().lower())
+        user = users.get(username.lower())
     if user is None or not check_password_hash(user["password_hash"], password):
         raise AuthError("账号或密码错误")
     return {
@@ -249,7 +270,7 @@ def _ensure_role_user(username: str, password: str, role: str, reset_password: b
         if key not in users:
             users[key] = {
                 "username": username,
-                "password_hash": generate_password_hash(password),
+                "password_hash": generate_password_hash(password, method=_PASSWORD_METHOD),
                 "role": target,
                 "created_at": datetime.now().isoformat(timespec="seconds"),
             }
@@ -259,19 +280,14 @@ def _ensure_role_user(username: str, password: str, role: str, reset_password: b
             user = users[key]
             current = user.get("role", "player")
             if current == "superadmin":
-                target = "superadmin"              # 最高权限不下调
-                if reset_password:
-                    user["password_hash"] = generate_password_hash(password)
-                    password_reset = True
-                    _save()
-            elif current != target:
-                # 抢注场景：同名账号角色不对 -> 改角色并强制换回配置密码
+                target = "superadmin"
+            if current != target:
                 user["role"] = target
-                user["password_hash"] = generate_password_hash(password)
+                user["password_hash"] = generate_password_hash(password, method=_PASSWORD_METHOD)
                 promoted = password_reset = True
                 _save()
-            elif reset_password:
-                user["password_hash"] = generate_password_hash(password)
+            elif reset_password and not check_password_hash(user["password_hash"], password):
+                user["password_hash"] = generate_password_hash(password, method=_PASSWORD_METHOD)
                 password_reset = True
                 _save()
     return {

@@ -143,16 +143,6 @@ def test_repay_injection_errors(app, client, super_admin_client):
 # ---------------------------------------------------------------------------
 # 赌场账本镜像（守恒断言：赌场余额变化 = -玩家净收益）
 # ---------------------------------------------------------------------------
-def _start_pending_blackjack(client, bet=100, tries=8):
-    """开一局"未结算"的黑杰克（天然黑杰克则重开），返回 state dict。"""
-    for _ in range(tries):
-        state = client.post("/api/games/blackjack/play",
-                            json={"bet": bet, "options": {}}).get_json()["data"]
-        if not state.get("settled"):
-            return state
-    raise AssertionError("连续多次都是天然黑杰克，无法构造未结算对局")
-
-
 def test_house_mirrors_solo_games(client):
     """一次性游戏（poker/slots…）结算即镜像入账，与玩家净收益互补。"""
     before_player = _stats(client)["credits"]
@@ -171,10 +161,14 @@ def test_house_mirrors_solo_games(client):
 
 def test_house_mirrors_blackjack_multistep(client):
     """多步黑杰克：begin 扣注、action 结算时按总注镜像一次（不重复记账）。"""
+    from casino.games import build_games
+
+    build_games(seed=0)
     before_player = _stats(client)["credits"]
     before_house = _casino_credits()
 
-    state = _start_pending_blackjack(client)          # bet=100，未天然结算
+    state = client.post("/api/games/blackjack/play", json={"bet": 100}).get_json()["data"]
+    assert not state["settled"]
     total = state["total_bet"]
     resp = client.post("/api/games/blackjack/action", json={"action": "stand"})
     assert resp.status_code == 200

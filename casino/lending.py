@@ -11,6 +11,7 @@ import os
 import tempfile
 import threading
 from datetime import datetime, timedelta
+from math import ceil
 
 # 每笔借款的递增编号（用于区分多笔借款）；启动时从存档恢复，避免重启后 id 冲突
 _loan_seq = 0
@@ -328,7 +329,7 @@ class CreditManager:
 
         例外：赌场账户（超级管理员）初始 0 分、余额允许为负——负余额是
         「赌场对玩家总体亏损」的正常记账，不是资不抵债，因此**永不判破产**。
-        （延迟导入 users 避免循环依赖，与 store._initial_credits 同模式；
+        （延迟导入 users 避免循环依赖，与 store.initial_credits 同模式；
         赌场账户不能参与游戏/借贷由路由层 _house_blocked 保证，这里只是
         让 /api/stats、排行榜、牌桌下注等出口不再把负余额误报成破产。）
         """
@@ -409,21 +410,22 @@ def apply_loan(player, amount, days, annual_rate=0.18):
 
 def repay_loan(player, amount=None):
     """全额或部分偿还；留空为全额，优先偿还最早的一笔借款。"""
+    if amount is not None and (type(amount) is not int or amount <= 0):
+        return {"status": "error", "message": "还款金额必须是正整数"}
     player_name = player.pid
     active = credit_manager.active_loans(player_name)
     if not active:
         return {"status": "error", "message": "没有待偿还的借款"}
 
     total_owe = sum(l.current_owed for l in active)
-    pay_total = total_owe if amount is None else float(amount)
-    if pay_total <= 0:
-        return {"status": "error", "message": "还款金额必须为正"}
-    if pay_total > total_owe + 1e-9:
-        return {"status": "error", "message": f"还款金额超过应还总额（{total_owe:.0f} 积分）"}
-    if pay_total > player.credits:
-        return {"status": "error", "message": f"积分不足，需要 {pay_total:.0f} 积分"}
+    full_cost = ceil(total_owe)
+    cost = full_cost if amount is None else amount
+    if cost > full_cost:
+        return {"status": "error", "message": f"还款金额超过应还总额（{full_cost} 积分）"}
+    if not player.deduct(cost):
+        return {"status": "error", "message": f"积分不足，需要 {cost} 积分"}
 
-    player.deduct(int(round(pay_total)))
+    pay_total = min(cost, total_owe)
     remaining = pay_total
     detail = []
     for loan in sorted(active, key=lambda l: l.loan_id):
@@ -440,8 +442,9 @@ def repay_loan(player, amount=None):
 
     return {
         "status": "success",
-        "message": f"还款成功，本次共还 {pay_total:.0f} 积分",
+        "message": f"还款成功，本次扣除 {cost} 积分",
         "paid_total": pay_total,
+        "credits_paid": cost,
         "paid_detail": detail,
         "total_outstanding": credit_manager.outstanding_total(player_name),
         "remaining_loans": len(credit_manager.active_loans(player_name)),
@@ -516,20 +519,22 @@ def repay_injection(player, amount=None):
     """玩家归还注资（全额或部分，优先归还最早一笔）：玩家 -paid、赌场账户 +paid。"""
     from . import house as house_mod
 
+    if amount is not None and (type(amount) is not int or amount <= 0):
+        return {"status": "error", "message": "还款金额必须是正整数"}
     player_name = player.pid
     active = credit_manager.active_injections(player_name)
     if not active:
         return {"status": "error", "message": "没有待归还的注资"}
 
     total = sum(i.amount for i in active)
-    pay_total = total if amount is None else float(amount)
-    if pay_total <= 0:
-        return {"status": "error", "message": "归还金额必须为正"}
-    if pay_total > total + 1e-9:
-        return {"status": "error", "message": f"归还金额超过未归还注资（{total:.0f} 积分）"}
-    if pay_total > player.credits:
-        return {"status": "error", "message": f"积分不足，需要 {pay_total:.0f} 积分"}
+    full_cost = ceil(total)
+    cost = full_cost if amount is None else amount
+    if cost > full_cost:
+        return {"status": "error", "message": f"归还金额超过未归还注资（{full_cost} 积分）"}
+    if not player.deduct(cost):
+        return {"status": "error", "message": f"积分不足，需要 {cost} 积分"}
 
+    pay_total = min(cost, total)
     remaining = pay_total
     detail = []
     for injection in sorted(active, key=lambda i: i.injection_id):
@@ -538,12 +543,9 @@ def repay_injection(player, amount=None):
         paid = injection.pay(remaining)
         remaining -= paid
         detail.append({"injection_id": injection.injection_id, "paid": round(paid, 2)})
-    paid_sum = sum(item["paid"] for item in detail)
-
-    player.deduct(int(round(paid_sum)))
     house = house_mod.house_player()
     if house is not None:
-        house.credit(int(round(paid_sum)))
+        house.credit(cost)
         house.save()
     # 已还清的注资不再保留（与借款的清理方式一致）
     credit_manager.injections[player_name] = [
@@ -554,8 +556,9 @@ def repay_injection(player, amount=None):
 
     return {
         "status": "success",
-        "message": f"归还注资成功，本次共还 {paid_sum:.0f} 积分",
-        "paid_total": paid_sum,
+        "message": f"归还注资成功，本次扣除 {cost} 积分",
+        "paid_total": pay_total,
+        "credits_paid": cost,
         "paid_detail": detail,
         "injection_outstanding": credit_manager.outstanding_injection(player_name),
         "remaining_injections": len(credit_manager.active_injections(player_name)),

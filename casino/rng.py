@@ -6,11 +6,13 @@
 """
 import random
 
+_system_random = random.SystemRandom()
+
 
 class RNG:
     def __init__(self, seed=None):
         self.seed = seed
-        self._rnd = random.Random(seed)
+        self._rnd = _system_random if seed is None else random.Random(seed)
 
     def randint(self, a, b):
         """返回 [a, b] 闭区间内的随机整数"""

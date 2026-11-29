@@ -48,12 +48,17 @@
 4. 所有返回体里的 bet/amount/net 均为整数积分。
 """
 from functools import wraps
+from hmac import compare_digest
+from math import isfinite
+from threading import BoundedSemaphore, Lock
+from time import monotonic
 
-from flask import Blueprint, jsonify, request, session
+from flask import Blueprint, current_app, jsonify, request, session
+from werkzeug.exceptions import BadRequest, RequestEntityTooLarge
 
 from ..games import get_game, drop_user_games, has_active_games
 from ..games.base import GameError
-from ..store import players
+from ..store import initial_credits, players
 from .. import users as users_mod
 from .. import house as house_mod
 from ..users import AuthError
@@ -64,16 +69,91 @@ from ..tables import manager as table_manager, TableError
 from ..rooms import manager as room_manager, RoomError
 
 bp = Blueprint("api", __name__)
+_auth_slot = BoundedSemaphore()
+_research_slot = BoundedSemaphore()
+_auth_lock = Lock()
+_auth_hits = {}
+_auth_window_end = 0.0
+
+
+@bp.errorhandler(RequestEntityTooLarge)
+def request_too_large(_error):
+    return jsonify({"ok": False, "error": "请求内容过大"}), 413
+
+
+@bp.before_request
+def validate_api_request():
+    if request.method in ("GET", "HEAD", "OPTIONS"):
+        return None
+    origin = request.headers.get("Origin")
+    if ((origin is not None and origin != request.host_url.rstrip("/"))
+            or request.headers.get("Sec-Fetch-Site") in ("same-site", "cross-site")):
+        return jsonify({"ok": False, "error": "请从本站提交请求"}), 403
+    if request.is_json:
+        try:
+            data = request.get_json()
+        except (BadRequest, RecursionError):
+            data = None
+        if not isinstance(data, dict):
+            return jsonify({"ok": False, "error": "请求必须是有效的 JSON 对象"}), 400
+    elif request.content_length:
+        return jsonify({"ok": False, "error": "请求内容必须为 JSON"}), 415
+    return None
+
+
+def limit_authentication(fn):
+    @wraps(fn)
+    def wrapper(*args, **kwargs):
+        global _auth_window_end
+        limit = current_app.config.get("AUTH_REQUEST_LIMIT")
+        if limit is None:
+            return fn(*args, **kwargs)
+        address = request.remote_addr
+        with _auth_lock:
+            now = monotonic()
+            if now >= _auth_window_end:
+                _auth_hits.clear()
+                _auth_window_end = now + 60
+            hits = _auth_hits.get(address, 0)
+            if hits >= limit or (address not in _auth_hits and len(_auth_hits) >= 1024):
+                return jsonify({"ok": False, "error": "登录或注册请求过多，请稍后再试"}), 429
+            if not _auth_slot.acquire(blocking=False):
+                return jsonify({"ok": False, "error": "服务正处理其他登录请求，请稍后再试"}), 429
+            _auth_hits[address] = hits + 1
+        try:
+            return fn(*args, **kwargs)
+        finally:
+            _auth_slot.release()
+    return wrapper
 
 
 # ---------------------------------------------------------------------------
 # 登录态工具
 # ---------------------------------------------------------------------------
+def session_username():
+    username = session.get("username")
+    marker = session.get("account")
+    if isinstance(username, str) and isinstance(marker, str):
+        expected = users_mod.session_marker(username, current_app.secret_key)
+        if expected is not None and compare_digest(marker, expected):
+            return username
+    if session:
+        session.clear()
+    return None
+
+
+def _sign_in(username):
+    session.clear()
+    session["username"] = username
+    session["account"] = users_mod.session_marker(username, current_app.secret_key)
+
+
 def require_login(fn):
     """未登录的 JSON 请求统一返回 401（前端据此跳登录页）。"""
     @wraps(fn)
+    @with_state_lock
     def wrapper(*args, **kwargs):
-        if not session.get("username"):
+        if not session_username():
             return jsonify({"ok": False, "error": "请先登录", "auth": False}), 401
         return fn(*args, **kwargs)
     return wrapper
@@ -82,13 +162,12 @@ def require_login(fn):
 def require_admin(fn):
     """管理接口：401=未登录，403=已登录但不是管理员及以上。
 
-    注意：管理员身份**实时查库**（users.is_admin_or_above），不使用 session["role"]。
-    session 里的 role 在"提权/降级"后不会自动更新，若判权用 session 会出现
-    「刚被降级的人仍能管理」或「刚被提权的人用不了」的窗口期。
+    管理员身份实时查库，判权和操作持有同一把状态锁。
     """
     @wraps(fn)
+    @with_state_lock
     def wrapper(*args, **kwargs):
-        username = session.get("username")
+        username = session_username()
         if not username:
             return jsonify({"ok": False, "error": "请先登录", "auth": False}), 401
         if not users_mod.is_admin_or_above(username):
@@ -103,8 +182,9 @@ def require_super_admin(fn):
     目前只有「注资」使用该权限：注资会动用赌场账户余额，普通管理员无权操作。
     """
     @wraps(fn)
+    @with_state_lock
     def wrapper(*args, **kwargs):
-        username = session.get("username")
+        username = session_username()
         if not username:
             return jsonify({"ok": False, "error": "请先登录", "auth": False}), 401
         if not users_mod.is_super_admin(username):
@@ -129,29 +209,29 @@ def current_player():
 # 账号：注册 / 登录 / 登出 / 登录态
 # ---------------------------------------------------------------------------
 @bp.post("/api/auth/register")
+@limit_authentication
+@with_state_lock
 def api_auth_register():
     data = request.get_json(silent=True) or {}
     try:
         user = users_mod.register(data.get("username"), data.get("password"))
     except AuthError as exc:
         return jsonify({"ok": False, "error": str(exc)}), 400
-    session["username"] = user["username"]
-    session["role"] = user.get("role", "player")
     players.get(user["username"]).save()   # 生成初始积分存档
+    _sign_in(user["username"])
     return jsonify({"ok": True, "username": user["username"], "role": user.get("role", "player")})
 
 
 @bp.post("/api/auth/login")
+@limit_authentication
+@with_state_lock
 def api_auth_login():
     data = request.get_json(silent=True) or {}
     try:
         user_info = users_mod.verify_login(data.get("username"), data.get("password"))
     except AuthError as exc:
         return jsonify({"ok": False, "error": str(exc)}), 400
-    username = user_info["username"]
-    session["username"] = user_info["username"]
-    session["role"] = user_info.get("role", "player")
-    players.get(username)                  # 预热存档（含旧单人存档迁移）
+    _sign_in(user_info["username"])
     return jsonify({
         "ok": True,
         "username": user_info["username"],
@@ -160,8 +240,10 @@ def api_auth_login():
 
 
 @bp.post("/api/auth/logout")
+@with_state_lock
 def api_auth_logout():
-    username = session.pop("username", None)
+    username = session_username()
+    session.clear()
     if username:
         drop_user_games(username)          # 丢弃该玩家进行中的对局实例
         table_manager.leave_all(username)  # 从所有牌桌离席（已下的注仍会照常结算）
@@ -171,10 +253,10 @@ def api_auth_logout():
 
 @bp.get("/api/auth/me")
 def api_auth_me():
-    username = session.get("username")
-    if not username:
+    username = session_username()
+    user = users_mod.get_user(username)
+    if user is None:
         return jsonify({"ok": True, "logged_in": False})
-    user = users_mod.get_user(username) or {"username": username, "role": "player"}
     role = user.get("role", "player")
     return jsonify({
         "ok": True,
@@ -196,13 +278,27 @@ def _num_arg(name, default, lo=None, hi=None, cast=int, source=None):
         return default
     try:
         value = cast(raw)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         raise _BadArg(f"参数 {name} 必须是数字")
+    if isinstance(value, float) and not isfinite(value):
+        raise _BadArg(f"参数 {name} 必须是有限数字")
     if lo is not None and value < lo:
         raise _BadArg(f"参数 {name} 不能小于 {lo}")
     if hi is not None and value > hi:
         raise _BadArg(f"参数 {name} 不能大于 {hi}")
     return value
+
+
+def _repayment_amount(data):
+    raw = data.get("amount")
+    if isinstance(raw, bool):
+        raise _BadArg("还款金额必须是正整数")
+    if raw in (None, "", 0, "0"):
+        return None
+    amount = _num_arg("amount", None, 1, 10_000_000, cast=float, source=data)
+    if not amount.is_integer():
+        raise _BadArg("还款金额必须是正整数")
+    return int(amount)
 
 
 # ---------------------------------------------------------------------------
@@ -228,7 +324,6 @@ def game_rules(gid):
 # ---------------------------------------------------------------------------
 @bp.post("/api/games/<gid>/play")
 @require_login
-@with_state_lock
 def api_play(gid):
     username = session["username"]
     game = get_game(username, gid)
@@ -240,7 +335,11 @@ def api_play(gid):
 
     data = request.get_json(silent=True) or {}
     bet = data.get("bet", 0)
-    options = data.get("options", {}) or {}
+    options = data.get("options")
+    if options is None:
+        options = {}
+    if not isinstance(options, dict):
+        return jsonify({"ok": False, "error": "下注选项必须是 JSON 对象"}), 400
     player = current_player()
     # 破产保护：资不抵债（权益 < 0）时禁止下注
     if credit_manager.is_bankrupt(player):
@@ -252,6 +351,8 @@ def api_play(gid):
             bet = int(bet)
         except (TypeError, ValueError):
             raise GameError("下注金额必须是数字")
+        if bet <= 0:
+            raise GameError("下注金额必须是正整数")
         if bet > player.credits:
             raise GameError("余额不足")
         if not player.deduct(bet):
@@ -294,7 +395,6 @@ def api_play(gid):
 # ---------------------------------------------------------------------------
 @bp.post("/api/games/<gid>/action")
 @require_login
-@with_state_lock
 def api_action(gid):
     username = session["username"]
     game = get_game(username, gid)
@@ -308,7 +408,11 @@ def api_action(gid):
 
     data = request.get_json(silent=True) or {}
     action = data.get("action", "")
-    options = data.get("options", {}) or {}
+    options = data.get("options")
+    if options is None:
+        options = {}
+    if not isinstance(action, str) or not isinstance(options, dict):
+        return jsonify({"ok": False, "error": "动作必须为字符串，选项必须为 JSON 对象"}), 400
     player = current_player()
 
     try:
@@ -345,7 +449,6 @@ def api_action(gid):
 # ---------------------------------------------------------------------------
 @bp.post("/api/games/<gid>/reset")
 @require_login
-@with_state_lock
 def api_reset(gid):
     username = session["username"]
     game = get_game(username, gid)
@@ -363,7 +466,6 @@ def api_reset(gid):
 
 @bp.get("/api/games/<gid>/state")
 @require_login
-@with_state_lock
 def api_game_state(gid):
     """查询进行中对局状态（多步游戏如黑杰克，用于切换游戏后恢复局面）"""
     username = session["username"]
@@ -380,7 +482,6 @@ def api_game_state(gid):
 
 @bp.post("/api/reset")
 @require_admin
-@with_state_lock
 def api_reset_all():
     """重置当前账号（仅管理员及以上）。
 
@@ -400,7 +501,6 @@ def api_reset_all():
 # ---------------------------------------------------------------------------
 @bp.get("/api/stats")
 @require_login
-@with_state_lock
 def api_stats():
     player = current_player()
     d = player.to_dict()
@@ -413,17 +513,18 @@ def api_stats():
 # 全服排行榜（按净收益降序；有未归还注资的玩家整体后置；庄家不参与排名）
 # ---------------------------------------------------------------------------
 @bp.get("/api/leaderboard")
+@with_state_lock
 def api_leaderboard():
     rows = players.all_summaries()
     for row in rows:
-        player = players.get(row["username"])
-        outstanding = credit_manager.outstanding_total(player.pid)
-        injection = credit_manager.outstanding_injection(player.pid)
+        username = row["username"]
+        outstanding = credit_manager.outstanding_total(username)
+        injection = credit_manager.outstanding_injection(username)
         row["injection_outstanding"] = round(injection, 2)
         row["has_injection"] = injection > 0
-        row["equity"] = round(player.credits - outstanding - injection, 2)
-        row["bankrupt"] = credit_manager.is_bankrupt(player)
-        row["is_super_admin"] = users_mod.is_super_admin(row["username"])
+        row["equity"] = round(row["credits"] - outstanding - injection, 2)
+        row["is_super_admin"] = users_mod.is_super_admin(username)
+        row["bankrupt"] = not row["is_super_admin"] and row["credits"] < outstanding
     # 排名规则：
     # 1) 赌场账户（超级管理员）是庄家，不参与玩家排名；
     # 2) 有未归还注资的玩家**一律**排在没有注资的玩家之后（组内仍按净收益、净资产降序）。
@@ -436,7 +537,6 @@ def api_leaderboard():
 
 @bp.post("/api/loan/apply")
 @require_login
-@with_state_lock
 def api_loan_apply():
     blocked = _house_blocked(session["username"])     # 赌场账户不参与借贷
     if blocked is not None:
@@ -454,24 +554,18 @@ def api_loan_apply():
 
 @bp.post("/api/loan/repay")
 @require_login
-@with_state_lock
 def api_loan_repay():
     player = current_player()
     data = request.get_json(silent=True) or {}
-    raw = data.get("amount")
-    if raw in (None, "", 0, "0"):
-        amount = None
-    else:
-        try:
-            amount = _num_arg("amount", None, 0.01, 10_000_000, cast=float, source=data)
-        except _BadArg as exc:
-            return jsonify({"status": "error", "message": str(exc)}), 400
+    try:
+        amount = _repayment_amount(data)
+    except _BadArg as exc:
+        return jsonify({"status": "error", "message": str(exc)}), 400
     return jsonify(repay_loan(player, amount=amount))
 
 
 @bp.get("/api/loan/status")
 @require_login
-@with_state_lock
 def api_loan_status():
     player = current_player()
     player_name = player.pid
@@ -522,7 +616,6 @@ def api_loan_status():
 
 @bp.post("/api/loan/repay-injection")
 @require_login
-@with_state_lock
 def api_loan_repay_injection():
     """归还赌场注资（全额或部分）：玩家 -paid、赌场账户 +paid。
 
@@ -530,20 +623,15 @@ def api_loan_repay_injection():
     """
     player = current_player()
     data = request.get_json(silent=True) or {}
-    raw = data.get("amount")
-    if raw in (None, "", 0, "0"):
-        amount = None
-    else:
-        try:
-            amount = _num_arg("amount", None, 0.01, 10_000_000, cast=float, source=data)
-        except _BadArg as exc:
-            return jsonify({"status": "error", "message": str(exc)}), 400
+    try:
+        amount = _repayment_amount(data)
+    except _BadArg as exc:
+        return jsonify({"status": "error", "message": str(exc)}), 400
     return jsonify(repay_injection(player, amount=amount))
 
 
 @bp.post("/api/loan/default")
 @require_login
-@with_state_lock
 def api_loan_default():
     player = current_player()
     result = default_loan(player)
@@ -719,10 +807,9 @@ def _admin_rows() -> list:
     for username in users_mod.all_usernames():
         user = users_mod.get_user(username) or {}
         summary = players.summary_of(username) or {}
-        player = players.get(username)
         outstanding = credit_manager.outstanding_total(username)
         injection = credit_manager.outstanding_injection(username)
-        credits = summary.get("credits", player.credits)
+        credits = summary["credits"] if summary else initial_credits(username)
         role = user.get("role", "player")
         rows.append({
             "username": username,
@@ -743,7 +830,7 @@ def _admin_rows() -> list:
             # 净资产 = 积分 − 借款欠款 − 未归还注资（展示口径；破产判定仍只看借款）
             "equity": round(credits - outstanding - injection, 2),
             # 赌场账户余额为负是“赌场亏钱”，不是玩家破产，面板不标注破产
-            "bankrupt": False if role == "superadmin" else credit_manager.is_bankrupt(player),
+            "bankrupt": role != "superadmin" and credits < outstanding,
             "in_progress": has_active_games(username),
         })
 
@@ -796,7 +883,6 @@ def api_admin_users():
 
 @bp.post("/api/admin/users/<username>/role")
 @require_admin
-@with_state_lock
 def api_admin_set_role(username):
     """提升 / 降级：body = {"role": "admin" | "player"}。"""
     actor = _actor()
@@ -827,7 +913,6 @@ def api_admin_set_role(username):
 
 @bp.post("/api/admin/users/<username>/inject")
 @require_super_admin
-@with_state_lock
 def api_admin_inject_credits(username):
     """注资（仅超级管理员）：body = {"amount": <正整数>}。
 
@@ -864,7 +949,6 @@ def api_admin_inject_credits(username):
 
 @bp.post("/api/admin/users/<username>/reset")
 @require_admin
-@with_state_lock
 def api_admin_reset_user(username):
     """重置该玩家积分/统计，并清空其借款、注资与进行中的对局。"""
     target = _target_username(username)
@@ -884,7 +968,6 @@ def api_admin_reset_user(username):
 
 @bp.delete("/api/admin/users/<username>/save")
 @require_admin
-@with_state_lock
 def api_admin_delete_save(username):
     """删除玩家存档（账号保留，下次登录重新发放初始积分）。"""
     target = _target_username(username)
@@ -896,12 +979,13 @@ def api_admin_delete_save(username):
     removed = players.delete(target)
     drop_user_games(target)
     credit_manager.clear_all(target)
+    table_manager.drop_player_bets(target)
+    room_manager.drop_player(target)
     return jsonify({"ok": True, "username": target, "removed": removed, "users": _admin_rows()})
 
 
 @bp.delete("/api/admin/users/<username>")
 @require_admin
-@with_state_lock
 def api_admin_delete_user(username):
     """删除账号（连带存档、借款与注资）；禁止删除自己、赌场账户或最后一名管理员。"""
     actor = _actor()
@@ -918,6 +1002,7 @@ def api_admin_delete_user(username):
     players.delete(target)
     drop_user_games(target)
     credit_manager.clear_all(target)
+    table_manager.drop_player_bets(target)
     room_manager.drop_player(target)         # 同时丢弃德州扑克房间的座位与筹码
     if not users_mod.delete_user(target):
         return jsonify({"ok": False, "error": "账号不存在"}), 404
@@ -945,8 +1030,26 @@ def _finalize(player, game_id, state: dict):
 # ---------------------------------------------------------------------------
 @bp.get("/api/research/<topic>")
 def api_research(topic):
+    if (topic not in ("simulate", "bj_strategy", "streaks", "videopoker_sim")
+            or current_app.config.get("RESEARCH_ROUND_LIMIT") is None):
+        return _research_response(topic)
+    if not _research_slot.acquire(blocking=False):
+        return jsonify({"ok": False, "error": "正在运行另一项模拟，请稍后再试"}), 429
+    try:
+        return _research_response(topic)
+    finally:
+        _research_slot.release()
+
+
+@bp.errorhandler(GameError)
+def invalid_game_input(error):
+    return jsonify({"ok": False, "error": str(error)}), 400
+
+
+def _research_response(topic):
     from ..research import house_table, gamblers_ruin, simulate, strategy_compare, streaks, videopoker_analysis
 
+    cap = current_app.config.get("RESEARCH_ROUND_LIMIT", 5_000_000)
     if topic == "house_edge":
         return jsonify({"ok": True, "data": house_table()})
     if topic == "gamblers_ruin":
@@ -962,7 +1065,7 @@ def api_research(topic):
     if topic == "simulate":
         game_id = request.args.get("game", "roulette")
         try:
-            n = _num_arg("n", 1000, 1, 5_000_000)
+            n = _num_arg("n", 1000, 1, min(cap, 5_000_000))
             bet = _num_arg("bet", 10, 1, 1_000_000)
         except _BadArg as exc:
             return jsonify({"ok": False, "error": str(exc)}), 400
@@ -975,7 +1078,7 @@ def api_research(topic):
         return jsonify({"ok": True, "data": simulate(game_id, options, n=n, bet=bet, seed=seed)})
     if topic == "bj_strategy":
         try:
-            n = _num_arg("n", 20000, 1, 200_000)
+            n = _num_arg("n", 20000, 1, min(cap, 200_000))
             seed = request.args.get("seed")
         except _BadArg as exc:
             return jsonify({"ok": False, "error": str(exc)}), 400
@@ -983,7 +1086,7 @@ def api_research(topic):
     if topic == "streaks":
         game_id = request.args.get("game", "roulette")
         try:
-            n = _num_arg("n", 10000, 1, 1_000_000)
+            n = _num_arg("n", 10000, 1, min(cap, 500_000))
         except _BadArg as exc:
             return jsonify({"ok": False, "error": str(exc)}), 400
         seed = request.args.get("seed")
@@ -1009,7 +1112,7 @@ def api_research(topic):
     if topic == "videopoker_sim":
         strategy = request.args.get("strategy", "all_discard")
         try:
-            n = _num_arg("n", 50000, 1, 1_000_000)
+            n = _num_arg("n", 50000, 1, min(cap, 1_000_000))
         except _BadArg as exc:
             return jsonify({"ok": False, "error": str(exc)}), 400
         seed = request.args.get("seed")

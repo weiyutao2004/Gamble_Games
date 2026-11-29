@@ -8,7 +8,7 @@
   roulette 庄家优势或有四舍五入，展示用百分比。
 """
 from itertools import product
-from math import isclose
+from math import comb, exp, expm1, isclose, log
 
 
 # ============================================================
@@ -171,23 +171,20 @@ def gamblers_ruin_probs(wealth, goal, p, payout=1.0, q=None):
     if i <= 0 or N <= i or not (0 < p < 1):
         return {"error": "需满足 0 < wealth < goal 且 0 < p < 1"}
 
-    r = q / p if p != 0.5 else 1.0
-
     if abs(p - 0.5) < 1e-12:
-        p_ruin = 1.0 - i / N
+        p_reach = i / N
         exp_rounds = float(i) * (N - i)
     else:
-        ri = r ** i
-        rN = r ** N
-        # 上溢保护：r>1 且 r^N 巨大时 P_ruin≈1（劣势玩家几乎必破产）
-        if r > 1 and rN > 1e300:
-            p_ruin = 1.0 if (ri > 1e-15) else (ri - rN) / (1 - rN)
+        log_r = log(q / p)
+        if log_r > 0:
+            # 同除以 r^N，避免对很大的目标计算会溢出的正指数。
+            p_reach = exp((i - N) * log_r) * expm1(-i * log_r) / expm1(-N * log_r)
         else:
-            p_ruin = (ri - rN) / (1 - rN)
-        exp_rounds = (float(i) - N * (1 - ri) / (1 - rN)) / (q - p)
+            p_reach = expm1(i * log_r) / expm1(N * log_r)
+        exp_rounds = (float(i) - N * p_reach) / (q - p)
 
-    p_ruin = max(0.0, min(1.0, p_ruin))
-    p_reach = 1 - p_ruin
+    p_reach = max(0.0, min(1.0, p_reach))
+    p_ruin = 1.0 - p_reach
 
     return {
         "wealth": wealth, "goal": goal, "p": round(p, 6),
@@ -227,15 +224,11 @@ def kelly_fraction(p, payout):
     }
 
 # ============================================================
-# 电子梭哈（Video Poker）：穷举 C(52,5) 概率与 EV
+# 电子梭哈（Video Poker）：C(52,5) 组合概率与 EV
 # ============================================================
 
-# 缓存穷举结果（只算一次）
-_vp_prob_cache = None
-
-
 def videopoker_hand_probabilities():
-    """穷举 C(52,5)=2,598,960 种组合，返回电子梭哈各牌型概率与解析 EV。
+    """计算 C(52,5)=2,598,960 种组合，返回电子梭哈各牌型概率与解析 EV。
 
     返回：
         {
@@ -248,17 +241,6 @@ def videopoker_hand_probabilities():
             "all_discard_house_edge_pct": str,
         }
     """
-    global _vp_prob_cache
-    if _vp_prob_cache is not None:
-        return _vp_prob_cache
-
-    from itertools import combinations
-    from ..cards import Card, evaluate_hand, hand_name
-
-    SUITS = ["♠", "♥", "♦", "♣"]
-    RANKS = ["A", "2", "3", "4", "5", "6", "7", "8", "9", "10", "J", "Q", "K"]
-    all_cards = [Card(r, s) for s in SUITS for r in RANKS]
-
     # 赔率表（与 videopoker.py payoff_for_hand 一致）
     PAYOUT_MAP = {
         "皇家同花顺": 800, "同花顺": 50, "四条": 25, "葫芦": 9,
@@ -267,19 +249,22 @@ def videopoker_hand_probabilities():
     ORDER = ["皇家同花顺", "同花顺", "四条", "葫芦", "同花", "顺子",
              "三条", "两对", "一对 J+", "一对（小）", "高牌"]
 
-    counts = {k: 0 for k in ORDER}
-    total = 0
-
-    for combo in combinations(all_cards, 5):
-        hand = list(combo)
-        rank, tb = evaluate_hand(hand)
-        total += 1
-        if rank == 8:
-            counts["皇家同花顺" if tb == 14 else "同花顺"] += 1
-        elif rank == 1:
-            counts["一对 J+" if tb[0] >= 11 else "一对（小）"] += 1
-        else:
-            counts[hand_name(hand)] += 1
+    # 五张牌的组合计数。顺子包含 A2345，同花和顺子均排除同花顺。
+    total = comb(52, 5)
+    one_pair_per_rank = comb(4, 2) * comb(12, 3) * 4 ** 3
+    counts = {
+        "皇家同花顺": 4,
+        "同花顺": 9 * 4,
+        "四条": 13 * 48,
+        "葫芦": 13 * comb(4, 3) * 12 * comb(4, 2),
+        "同花": 4 * (comb(13, 5) - 10),
+        "顺子": 10 * (4 ** 5 - 4),
+        "三条": 13 * comb(4, 3) * comb(12, 2) * 4 ** 2,
+        "两对": comb(13, 2) * comb(4, 2) ** 2 * 11 * 4,
+        "一对 J+": 4 * one_pair_per_rank,
+        "一对（小）": 9 * one_pair_per_rank,
+    }
+    counts["高牌"] = total - sum(counts.values())
 
     hands = []
     ev_sum = 0.0
@@ -303,11 +288,10 @@ def videopoker_hand_probabilities():
 
     # RTP = 净EV + 命中率（返还含本金：RTP = Σ P×(1+mult) = Σ P×mult + Σ P(win)）
     rtp = ev_sum + hit_rate
-    _vp_prob_cache = {
+    return {
         "total": total,
         "hands": hands,
         "all_discard_rtp": round(rtp, 6),
         "all_discard_rtp_pct": f"{rtp * 100:.2f}%",
         "all_discard_house_edge_pct": f"{(1 - rtp) * 100:.2f}%",
     }
-    return _vp_prob_cache

@@ -450,7 +450,7 @@ function showFatal(html) {
 // 捕获未处理的 JS 错误与资源加载错误，直接显示在页面顶部
 window.addEventListener("error", (e) => {
     const msg = e.message || "未知错误";
-    const file = e.filename ? e.filename.split("/").pop() : "";
+    const file = e.filename ? encodeHtml(e.filename.split("/").pop()) : "";
     if (msg.includes("404") || msg.includes("Failed to fetch")) {
         showFatal(`⚠️ 资源或接口加载失败（${file || ""}）。后端没启动？检查终端 <code>python app.py</code> 是否在运行。`);
     } else if (globalThis.__doNotShowFatal !== true) {
