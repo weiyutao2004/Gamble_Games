@@ -158,7 +158,9 @@ const sandbox = {
 };
 sandbox.globalThis = sandbox;
 
+const LOCALE_JS = fs.readFileSync(path.join(ROOT, "static", "js", "locale.js"), "utf8");
 const ctx = vm.createContext(sandbox);
+vm.runInContext(LOCALE_JS, ctx, { filename: "static/js/locale.js" });
 vm.runInContext(fs.readFileSync(ADMIN_JS, "utf8"), ctx, { filename: ADMIN_JS });
 
 // 顶层声明的函数必须挂在全局作用域（被误嵌套进别的函数就会在这里暴露）
@@ -230,6 +232,7 @@ const tSandbox = {
 };
 tSandbox.globalThis = tSandbox;
 const tCtx = vm.createContext(tSandbox);
+vm.runInContext(LOCALE_JS, tCtx, { filename: "static/js/locale.js" });
 vm.runInContext(`
     function el(tag, attrs = {}, ...children) {
         const node = document.createElement(tag);
@@ -431,7 +434,7 @@ const ROOM_STATE_STUB = {
     room: {
         rid: "holdem", phase: "preflop", phase_name: "翻牌前", hand_no: 3,
         small_blind: 20, big_blind: 40, min_buyin: 500, max_buyin: 5000, buyin_step: 100,
-        seats_taken: 2, pot: 120, board: ["A♠", "7♦", "K♣"], actor: "bob",
+        max_seats: 6, seats_taken: 2, pot: 120, board: ["A♠", "7♦", "K♣"], actor: "bob", actor_seat: 1,
         seconds_left: 18, action_seconds: 25, online: 2,
         seats: [
             { seat: 0, username: "alice", stack: 900, street_bet: 40, invested: 80, folded: false,
@@ -455,9 +458,19 @@ tSandbox.fetch = (...args) => roomFetchImpl(...args);
 
 // 打开房间 -> 轮询落地状态（未入座视角走一遍买入表单渲染）
 rApi.openPokerRoom();
-await rApi.pollRoom();
+await new Promise((resolve) => setImmediate(resolve));
 const rCtl = rApi.getRoomCtl();
 assert.ok(rCtl, "openPokerRoom 应建立房间控制器");
+assert.equal(rCtl.seatNodes.length, 6);
+assert.match(rCtl.seatNodes[0].className, /poker-seat-south poker-seat-mine/);
+assert.match(rCtl.seatNodes[3].className, /poker-seat-north poker-seat-actor/);
+assert.equal(rCtl.turnLabel.textContent, "轮到 bob");
+assert.equal(rCtl.btnFold.disabled, true, "等待其他玩家时不能操作");
+const firstBoardCard = rCtl.boardSlots[0].children[0];
+ROOM_STATE_STUB.room.pot = 160;
+rApi.applyRoomState(rCtl, ROOM_STATE_STUB);
+assert.equal(rCtl.potBox.textContent, "160", "公共牌不变时底池也要更新");
+assert.equal(rCtl.boardSlots[0].children[0], firstBoardCard, "轮询不重播发牌");
 ok("openPokerRoom 建面板并轮询到房间状态");
 
 // 模拟「未入座」与「轮到我行动」两种视角的按钮置灰逻辑
@@ -475,14 +488,36 @@ ROOM_STATE_STUB.room.me = {
     is_actor: true, can_act: true, to_call: 0, can_check: true, can_call: false,
     can_raise: true, can_all_in: true, min_raise_to: 80, max_raise_to: 900,
 };
-ROOM_STATE_STUB.room.seats[0].cards = ["A♠", "K♦"];
+ROOM_STATE_STUB.room.actor = "alice";
+ROOM_STATE_STUB.room.actor_seat = 0;
+ROOM_STATE_STUB.room.seats[0].is_actor = false;
+ROOM_STATE_STUB.room.seats.unshift({
+    seat: 0, username: "alice", stack: 900, is_actor: true, online: true, in_hand: true,
+});
 rApi.applyRoomState(rCtl, ROOM_STATE_STUB);
 assert.equal(rCtl.actionBar.style.display, "", "轮到行动时行动条显示");
+assert.equal(rCtl.turnLabel.textContent, "轮到你");
 assert.equal(rCtl.btnCheck.disabled, false, "可过牌时过牌按钮可用");
 assert.equal(rCtl.btnCall.disabled, true, "无需跟注时跟注按钮置灰");
 assert.equal(rCtl.btnRaise.disabled, false, "可加注时加注按钮可用");
 assert.equal(rCtl.amount.min, 80, "加注输入框最小值 = 最小加注到");
+rCtl.amount.value = "";
+rApi.applyRoomState(rCtl, ROOM_STATE_STUB);
+assert.equal(rCtl.amount.value, "", "轮询保留正在编辑的加注金额");
+assert.equal(rCtl.btnRaise.disabled, true, "空金额不能提交");
 ok("行动视角：按钮按 can_act/can_check/can_raise 正确置灰");
+
+ROOM_STATE_STUB.room.phase = "showdown";
+ROOM_STATE_STUB.room.actor = null;
+ROOM_STATE_STUB.room.me.can_act = false;
+ROOM_STATE_STUB.room.last_result = {
+    summary: "第 3 手 · 底池 160",
+    pots: [{ amount: 160, winners: ["alice"] }],
+    players: [{ username: "alice", invested: 80, returned: 160, net: 80 }],
+};
+rApi.applyRoomState(rCtl, ROOM_STATE_STUB);
+assert.match(rCtl.resultArea.children[1].textContent, /alice.*投入 80.*收回 160/);
+ok("摊牌结算展示玩家账目");
 
 console.log("\n✅ 前端冒烟测试通过：static/js/admin.js + static/js/table.js + static/js/room.js");
 

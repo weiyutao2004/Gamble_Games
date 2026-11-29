@@ -1,22 +1,23 @@
 <!doctype html>
-<html lang="zh-CN" data-bs-theme="dark">
+<html lang="{{ ui_lang }}" data-bs-theme="dark">
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>🛠️ 管理面板 · 赌场游戏模拟器</title>
+    <title>{{ _("🛠️ 管理面板 · 赌场游戏模拟器") }}</title>
     <link href="{{ url_for('static', filename='vendor/bootstrap/css/bootstrap.min.css') }}" rel="stylesheet">
-    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}?v=3">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}?v=5">
 </head>
 <body>
 
-<nav class="navbar navbar-expand-lg casino-navbar">
+<nav class="navbar casino-navbar admin-navbar">
     <div class="container-fluid">
-        <span class="navbar-brand fw-bold">🛠️ 管理面板 <small class="text-secondary">(仅学习娱乐，无真实金钱)</small></span>
-        <div class="d-flex align-items-center gap-3">
-            <span class="text-secondary small">管理员：<span class="text-info fw-bold" id="admin-name">--</span></span>
-            <a class="btn btn-sm btn-outline-warning" href="/">🎰 返回大厅</a>
-            <button class="btn btn-sm btn-outline-secondary" id="btn-refresh">🔄 刷新</button>
-            <button class="btn btn-sm btn-outline-danger" id="btn-logout">🚪 登出</button>
+        <span class="navbar-brand fw-bold">{{ _("🛠️ 管理面板") }} <small class="text-secondary">{{ _("(仅学习娱乐，无真实金钱)") }}</small></span>
+        <div class="admin-nav-actions">
+            <span class="text-secondary small">{{ _("管理员：") }}<span class="text-info fw-bold" id="admin-name">--</span></span>
+            <a class="btn btn-sm btn-outline-light language-switch" id="language-switch" href="?lang={{ language_target }}" lang="{{ language_target }}">{{ language_label }}</a>
+            <a class="btn btn-sm btn-outline-warning" href="/">{{ _("🎰 返回大厅") }}</a>
+            <button class="btn btn-sm btn-outline-secondary" id="btn-refresh">{{ _("🔄 刷新") }}</button>
+            <button class="btn btn-sm btn-outline-danger" id="btn-logout">{{ _("🚪 登出") }}</button>
         </div>
     </div>
 </nav>
@@ -25,45 +26,44 @@
 
     <!-- 汇总卡片 -->
     <div class="row g-2 mb-3" id="overview-cards">
-        <div class="col-12 text-secondary small">加载中……</div>
+        <div class="col-12 text-secondary small">{{ _("加载中……") }}</div>
     </div>
 
     <div class="card edge-card">
-        <div class="card-header d-flex align-items-center justify-content-between">
-            <span class="fw-bold">👥 账号与存档</span>
+        <div class="card-header admin-accounts-heading">
+            <span class="fw-bold">{{ _("👥 账号与存档") }}</span>
             <span class="small text-secondary" id="users-hint">
-                注资（仅超级管理员 / 赌场开设者）：从赌场账户支出积分给玩家，<strong>必须归还</strong>（玩家在借贷弹窗归还）。
-                重置=积分统计归零并清空借款、注资与进行中对局；普通管理员没有注资权限。
+                {{ _("注资（仅超级管理员 / 赌场开设者）：从赌场账户支出积分给玩家，") }}<strong>{{ _("必须归还") }}</strong>{{ _("（玩家在借贷弹窗归还）。 重置=积分统计归零并清空借款、注资与进行中对局；普通管理员没有注资权限。") }}
             </span>
         </div>
         <div class="card-body">
-            <div class="table-responsive">
+            <div class="table-responsive" tabindex="0" role="region" aria-label="{{ _('👥 账号与存档') }}">
                 <table class="table table-sm table-striped align-middle mb-0" id="users-table" style="white-space:nowrap;">
                     <thead>
                         <tr>
                             <th>#</th>
-                            <th>用户名</th>
-                            <th>角色</th>
-                            <th class="text-end">积分</th>
-                            <th class="text-end">欠款</th>
-                            <th class="text-end" title="赌场注资（未归还）">注资</th>
-                            <th class="text-end">净资产</th>
-                            <th class="text-end">总局数</th>
-                            <th class="text-end">胜率</th>
-                            <th class="text-end">净收益</th>
-                            <th class="text-center">状态</th>
-                            <th class="text-center">注资操作</th>
-                            <th class="text-center">操作</th>
+                            <th>{{ _("用户名") }}</th>
+                            <th>{{ _("角色") }}</th>
+                            <th class="text-end">{{ _("积分") }}</th>
+                            <th class="text-end">{{ _("欠款") }}</th>
+                            <th class="text-end" title="{{ _('赌场注资（未归还）') }}">{{ _("注资") }}</th>
+                            <th class="text-end">{{ _("净资产") }}</th>
+                            <th class="text-end">{{ _("总局数") }}</th>
+                            <th class="text-end">{{ _("胜率") }}</th>
+                            <th class="text-end">{{ _("净收益") }}</th>
+                            <th class="text-center">{{ _("状态") }}</th>
+                            <th class="text-center">{{ _("注资操作") }}</th>
+                            <th class="text-center">{{ _("操作") }}</th>
                         </tr>
                     </thead>
                     <tbody id="users-body">
-                        <tr><td colspan="13" class="text-secondary small">加载中……</td></tr>
+                        <tr><td colspan="13" class="text-secondary small">{{ _("加载中……") }}</td></tr>
                     </tbody>
                 </table>
             </div>
         </div>
         <div class="card-footer small text-secondary">
-            账号表：<code>data/users.json</code> ｜ 玩家存档：<code>data/players/&lt;用户名&gt;.json</code> ｜ 借款与注资：<code>data/loans.json</code>
+            {{ _("账号表：") }}<code>data/users.json</code> {{ _("｜ 玩家存档：") }}<code>{{ _("data/players/<用户名>.json") }}</code> {{ _("｜ 借款与注资：") }}<code>data/loans.json</code>
         </div>
     </div>
 </div>
@@ -71,7 +71,9 @@
 <div class="toast-container position-fixed top-0 end-0 p-3" id="toast-area"></div>
 <div id="fatal-bar" class="alert alert-danger m-3 py-2" style="display:none"></div>
 
+{% if ui_lang == "en" %}<script src="{{ url_for('english_script') }}"></script>{% endif %}
+<script src="{{ url_for('static', filename='js/locale.js') }}?v=1"></script>
 <script src="{{ url_for('static', filename='vendor/bootstrap/js/bootstrap.bundle.min.js') }}"></script>
-<script src="{{ url_for('static', filename='js/admin.js') }}?v=2"></script>
+<script src="{{ url_for('static', filename='js/admin.js') }}?v=10"></script>
 </body>
 </html>

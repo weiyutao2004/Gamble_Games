@@ -18,11 +18,11 @@ const Api = {
             opts.body = JSON.stringify(body || {});
         }
         const r = await fetch(url, opts);
-        if (r.status === 401) { location.href = "/login"; throw new Error("登录已过期"); }
-        const data = await r.json().catch(() => ({ ok: false, error: "响应不是合法 JSON" }));
+        if (r.status === 401) { location.href = "/login"; throw new Error(tr("登录已过期")); }
+        const data = await r.json().catch(() => ({ ok: false, error: tr("响应不是合法 JSON") }));
         if (r.status === 403) {
-            showToast("需要管理员权限：" + (data.error || ""), "error");
-            throw new Error("需要管理员权限");
+            showToast(tr("需要管理员权限：") + (data.error || ""), "error");
+            throw new Error(tr("需要管理员权限"));
         }
         return { status: r.status, data };
     },
@@ -59,32 +59,32 @@ function Num(n) { return n == null ? "--" : Number(n).toLocaleString(); }
 // ---------- 汇总卡片 ----------
 async function loadOverview() {
     const { data } = await Api.get("/api/admin/overview");
-    if (!data.ok) return showToast(data.error || "加载汇总失败", "error");
+    if (!data.ok) return showToast(data.error || tr("加载汇总失败"), "error");
     const o = data.overview;
     IS_SUPER = !!data.is_super_admin;         // 赌场开设者才显示可用的「注资」列
     const nameBox = document.getElementById("admin-name");
     nameBox.textContent = data.admin;
-    if (IS_SUPER) nameBox.append(el("span", { class: "badge text-bg-warning ms-1", text: "赌场开设者" }));
+    if (IS_SUPER) nameBox.append(el("span", { class: "badge text-bg-warning ms-1", text: tr("赌场开设者") }));
 
     const box = document.getElementById("overview-cards");
     box.innerHTML = "";
     const casino = o.casino_credits;
     const cards = [
-        ["账号总数", o.accounts, ""],
-        ["管理员", o.admins, "text-info"],
-        ["超级管理员", o.super_admins, "text-info"],
-        ["有存档玩家", o.players_with_save, ""],
+        [tr("账号总数"), o.accounts, ""],
+        [tr("管理员"), o.admins, "text-info"],
+        [tr("超级管理员"), o.super_admins, "text-info"],
+        [tr("有存档玩家"), o.players_with_save, ""],
         // 负数 = 赌场对玩家总体亏损（正常记账），不是「破产」；赌场账户不参与破产判定
-        ["赌场账户余额", casino == null ? "未引导" : Num(casino),
+        [tr("赌场账户余额"), casino == null ? tr("未引导") : Num(casino),
          casino < 0 ? "text-danger" : "text-success",
-         "负数表示赌场对玩家总体亏损（正常记账）。赌场账户是庄家，不参与破产判定，也不参与排行榜。"],
-        ["未归还注资", Num(Math.round(o.injection_outstanding || 0)), o.injection_outstanding ? "text-warning" : ""],
-        ["全服积分合计", Num(o.total_credits), "text-warning"],
-        ["全服欠款合计", Num(Math.round(o.total_outstanding)), "text-danger"],
-        ["全服总局数", Num(o.total_games), ""],
-        ["破产人数", o.bankrupt, o.bankrupt ? "text-danger" : "",
-         "仅统计普通玩家/管理员的资不抵债；赌场账户（庄家）负余额不算破产。"],
-        ["进行中对局", o.in_progress, o.in_progress ? "text-info" : ""],
+         tr("负数表示赌场对玩家总体亏损（正常记账）。赌场账户是庄家，不参与破产判定，也不参与排行榜。")],
+        [tr("未归还注资"), Num(Math.round(o.injection_outstanding || 0)), o.injection_outstanding ? "text-warning" : ""],
+        [tr("全服积分合计"), Num(o.total_credits), "text-warning"],
+        [tr("全服欠款合计"), Num(Math.round(o.total_outstanding)), "text-danger"],
+        [tr("全服总局数"), Num(o.total_games), ""],
+        [tr("破产人数"), o.bankrupt, o.bankrupt ? "text-danger" : "",
+         tr("仅统计普通玩家/管理员的资不抵债；赌场账户（庄家）负余额不算破产。")],
+        [tr("进行中对局"), o.in_progress, o.in_progress ? "text-info" : ""],
     ];
     for (const [label, value, cls, title] of cards) {
         box.append(el("div", { class: "col-6 col-md-3 col-xl-2" },
@@ -98,18 +98,18 @@ async function loadOverview() {
 // ---------- 用户表 ----------
 function roleBadge(role) {
     if (role === "superadmin") {
-        return el("span", { class: "badge text-bg-warning", text: "庄家" });
+        return el("span", { class: "badge text-bg-warning", text: tr("庄家") });
     }
     return role === "admin"
-        ? el("span", { class: "badge text-bg-info", text: "管理员" })
-        : el("span", { class: "badge text-bg-secondary", text: "玩家" });
+        ? el("span", { class: "badge text-bg-info", text: tr("管理员") })
+        : el("span", { class: "badge text-bg-secondary", text: tr("玩家") });
 }
 
 function renderRows(users, adminName) {
     const body = document.getElementById("users-body");
     body.innerHTML = "";
     if (!users.length) {
-        body.append(el("tr", {}, el("td", { colspan: 13, class: "text-secondary small", text: "暂无账号。" })));
+        body.append(el("tr", {}, el("td", { colspan: 13, class: "text-secondary small", text: tr("暂无账号。") })));
         return;
     }
     users.forEach((u, i) => {
@@ -124,32 +124,32 @@ function renderRows(users, adminName) {
         });
 
         const statusBits = [];
-        if (!u.has_save) statusBits.push(el("span", { class: "badge text-bg-dark", text: "无存档" }));
-        if (u.in_progress) statusBits.push(el("span", { class: "badge text-bg-info", text: "对局中" }));
-        if (u.bankrupt) statusBits.push(el("span", { class: "badge text-bg-danger", text: "破产" }));
-        if (isSuper) statusBits.push(el("span", { class: "badge text-bg-warning", text: "赌场账户" }));
-        if (isSelf) statusBits.push(el("span", { class: "badge text-bg-warning", text: "本账号" }));
+        if (!u.has_save) statusBits.push(el("span", { class: "badge text-bg-dark", text: tr("无存档") }));
+        if (u.in_progress) statusBits.push(el("span", { class: "badge text-bg-info", text: tr("对局中") }));
+        if (u.bankrupt) statusBits.push(el("span", { class: "badge text-bg-danger", text: tr("破产") }));
+        if (isSuper) statusBits.push(el("span", { class: "badge text-bg-warning", text: tr("赌场账户") }));
+        if (isSelf) statusBits.push(el("span", { class: "badge text-bg-warning", text: tr("本账号") }));
 
         const actions = [];
         if (isSuper) {
-            actions.push(el("span", { class: "small text-secondary", text: "庄家账号：不可降级 / 重置 / 删除" }));
+            actions.push(el("span", { class: "small text-secondary", text: tr("庄家账号：不可降级 / 重置 / 删除") }));
         } else {
             actions.push(el("button", {
                 class: "btn btn-sm " + (isAdmin ? "btn-outline-secondary" : "btn-outline-info"),
-                text: isAdmin ? "降级" : "提权",
+                text: isAdmin ? tr("降级") : tr("提权"),
                 onClick: () => setRole(u.username, isAdmin ? "player" : "admin"),
             }));
             actions.push(el("button", {
-                class: "btn btn-sm btn-outline-warning", text: "重置",
+                class: "btn btn-sm btn-outline-warning", text: tr("重置"),
                 onClick: () => resetUser(u.username),
             }));
             actions.push(el("button", {
-                class: "btn btn-sm btn-outline-danger", text: "删存档",
+                class: "btn btn-sm btn-outline-danger", text: tr("删存档"),
                 onClick: () => deleteSave(u.username),
             }));
             if (!isSelf) {
                 actions.push(el("button", {
-                    class: "btn btn-sm btn-danger", text: "删账号",
+                    class: "btn btn-sm btn-danger", text: tr("删账号"),
                     onClick: () => deleteUser(u.username),
                 }));
             }
@@ -161,11 +161,11 @@ function renderRows(users, adminName) {
             injectCell = el("div", { class: "d-inline-flex align-items-center gap-1" },
                 amountInput,
                 el("button", {
-                    class: "btn btn-sm btn-outline-warning", text: "注资",
+                    class: "btn btn-sm btn-outline-warning", text: tr("注资"),
                     onClick: () => injectCredits(u.username, amountInput.value),
                 }));
         } else {
-            injectCell = el("span", { class: "small text-secondary", text: isSuper ? "—" : "无权限" });
+            injectCell = el("span", { class: "small text-secondary", text: isSuper ? "—" : tr("无权限") });
         }
 
         const injection = u.injection_outstanding || 0;
@@ -195,50 +195,50 @@ async function loadUsers(usersFromResponse) {
         return;
     }
     const { data } = await Api.get("/api/admin/users");
-    if (!data.ok) return showToast(data.error || "加载账号失败", "error");
+    if (!data.ok) return showToast(data.error || tr("加载账号失败"), "error");
     document.getElementById("admin-name").textContent = data.admin;
     renderRows(data.users || [], data.admin);
 }
 
 // ---------- 具体操作 ----------
 async function afterMutation(resp, okText) {
-    if (!resp.data.ok) return showToast(resp.data.error || "操作失败", "error");
-    showToast(okText || "操作成功", "success");
+    if (!resp.data.ok) return showToast(resp.data.error || tr("操作失败"), "error");
+    showToast(okText || tr("操作成功"), "success");
     await loadUsers(resp.data.users);
     await loadOverview();
 }
 
 async function setRole(username, role) {
-    const msg = role === "admin" ? `确定把 ${username} 提升为管理员？` : `确定把 ${username} 降级为普通玩家？`;
+    const msg = role === "admin" ? tr`确定把 ${username} 提升为管理员？` : tr`确定把 ${username} 降级为普通玩家？`;
     if (!confirm(msg)) return;
     await afterMutation(await Api.post(`/api/admin/users/${encodeURIComponent(username)}/role`, { role }),
-        `已${role === "admin" ? "提升" : "降级"}：${username}`);
+        tr`已${role === "admin" ? tr("提升") : tr("降级")}：${username}`);
 }
 
 async function injectCredits(username, rawAmount) {
     const amount = parseInt(rawAmount, 10);
-    if (!Number.isFinite(amount) || amount <= 0) return showToast("注资金额必须是正整数", "error");
-    if (!confirm(`从赌场账户注资 ${amount} 积分给 ${username}？\n\n注资必须归还：该玩家需在「借贷」弹窗里归还，否则会被排到排行榜末尾。`)) return;
+    if (!Number.isFinite(amount) || amount <= 0) return showToast(tr("注资金额必须是正整数"), "error");
+    if (!confirm(tr`从赌场账户注资 ${amount} 积分给 ${username}？\n\n注资必须归还：该玩家需在「借贷」弹窗里归还，否则会被排到排行榜末尾。`)) return;
     const resp = await Api.post(`/api/admin/users/${encodeURIComponent(username)}/inject`, { amount });
-    if (!resp.data.ok) return showToast(resp.data.error || "注资失败", "error");
-    showToast(resp.data.message || `已注资 ${amount} 积分`, "success");
+    if (!resp.data.ok) return showToast(resp.data.error || tr("注资失败"), "error");
+    showToast(resp.data.message || tr`已注资 ${amount} 积分`, "success");
     await loadUsers(resp.data.users);
     await loadOverview();
 }
 
 async function resetUser(username) {
-    if (!confirm(`重置 ${username} 的积分与统计？将同时清空其借款和进行中的对局。`)) return;
-    await afterMutation(await Api.post(`/api/admin/users/${encodeURIComponent(username)}/reset`), `已重置：${username}`);
+    if (!confirm(tr`重置 ${username} 的积分与统计？将同时清空其借款和进行中的对局。`)) return;
+    await afterMutation(await Api.post(`/api/admin/users/${encodeURIComponent(username)}/reset`), tr`已重置：${username}`);
 }
 
 async function deleteSave(username) {
-    if (!confirm(`删除 ${username} 的存档？账号保留，下次登录重新发放初始积分。`)) return;
-    await afterMutation(await Api.del(`/api/admin/users/${encodeURIComponent(username)}/save`), `已删除存档：${username}`);
+    if (!confirm(tr`删除 ${username} 的存档？账号保留，下次登录重新发放初始积分。`)) return;
+    await afterMutation(await Api.del(`/api/admin/users/${encodeURIComponent(username)}/save`), tr`已删除存档：${username}`);
 }
 
 async function deleteUser(username) {
-    if (!confirm(`删除账号 ${username}？将同时删除其存档与借款记录，且不可恢复！`)) return;
-    await afterMutation(await Api.del(`/api/admin/users/${encodeURIComponent(username)}`), `已删除账号：${username}`);
+    if (!confirm(tr`删除账号 ${username}？将同时删除其存档与借款记录，且不可恢复！`)) return;
+    await afterMutation(await Api.del(`/api/admin/users/${encodeURIComponent(username)}`), tr`已删除账号：${username}`);
 }
 
 // ---------- Toast / 错误提示 ----------
@@ -271,19 +271,19 @@ async function loadAll() {
         await loadOverview();
         await loadUsers();
     } catch (err) {
-        showFatal("加载管理数据失败：" + err.message);
+        showFatal(tr("加载管理数据失败：") + err.message);
     }
 }
 
 async function init() {
     document.getElementById("btn-refresh").addEventListener("click", loadAll);
     document.getElementById("btn-logout").addEventListener("click", async () => {
-        if (!confirm("确定退出登录吗？进行中的对局将被放弃。")) return;
+        if (!confirm(tr("确定退出登录吗？进行中的对局将被放弃。"))) return;
         await Api.post("/api/auth/logout");
         location.href = "/login";
     });
     await loadAll();
 }
 
-window.addEventListener("unhandledrejection", (e) => showFatal("请求失败：" + String(e.reason)));
+window.addEventListener("unhandledrejection", (e) => showFatal(tr("请求失败：") + String(e.reason)));
 window.addEventListener("DOMContentLoaded", init);

@@ -66,7 +66,7 @@ async function leaveTable() {
     document.querySelectorAll(".menu-item").forEach((n) => n.classList.remove("active"));
     document.getElementById("game-container").innerHTML = "";
     document.getElementById("welcome").style.display = "";
-    showToast("已离开牌桌（已下的注仍会在开牌时结算）", "info");
+    showToast(tr("已离开牌桌（已下的注仍会在开牌时结算）"), "info");
 }
 
 /* ------------------------------------------------------------------
@@ -76,9 +76,9 @@ function buildTablePanel(game) {
     const container = document.getElementById("game-container");
     const ctl = { gid: game.id, game: game, Api: Api, container: container, showToast: showToast };
 
-    const badgeRound = el("span", { class: "badge text-bg-secondary", text: "第 0 局" });
-    const badgeOnline = el("span", { class: "badge text-bg-info", text: "在线 0" });
-    const phaseName = el("span", { class: "badge text-bg-warning", text: "连接中…" });
+    const badgeRound = el("span", { class: "badge text-bg-secondary", text: tr("第 0 局") });
+    const badgeOnline = el("span", { class: "badge text-bg-info", text: tr("在线 0") });
+    const phaseName = el("span", { class: "badge text-bg-warning", text: tr("连接中…") });
     const phaseCount = el("span", { class: "small text-secondary", text: "" });
     const phaseFill = el("div", { class: "phase-fill" });
     const phaseBar = el("div", { class: "table-phase mt-2" },
@@ -92,25 +92,25 @@ function buildTablePanel(game) {
         type: "number", class: "form-control form-control-sm", value: "100",
         min: String(game.min_bet || 10), step: "10", style: "max-width:140px",
     });
-    const btnBet = el("button", { class: "btn btn-warning btn-sm", text: "💰 下注 / 改注",
+    const btnBet = el("button", { class: "btn btn-warning btn-sm", text: tr("💰 下注 / 改注"),
         onClick: () => placeTableBet() });
-    const btnWithdraw = el("button", { class: "btn btn-outline-danger btn-sm", text: "↩️ 撤回押注",
+    const btnWithdraw = el("button", { class: "btn btn-outline-danger btn-sm", text: tr("↩️ 撤回押注"),
         onClick: () => withdrawTableBet() });
-    const mineBox = el("span", { class: "table-mine small text-secondary", text: "本轮未下注" });
+    const mineBox = el("span", { class: "table-mine small text-secondary", text: tr("本轮未下注") });
     const betArea = el("div", { class: "table-bet mt-2" },
         el("div", { class: "d-flex align-items-center gap-2 flex-wrap" },
-            el("span", { class: "small text-secondary", text: "押注项" }), pickBox),
+            el("span", { class: "small text-secondary", text: tr("押注项") }), pickBox),
         el("div", { class: "d-flex align-items-center gap-2 flex-wrap mt-2" },
-            el("span", { class: "small text-secondary", text: "下注积分" }), amount, btnBet, btnWithdraw, mineBox));
+            el("span", { class: "small text-secondary", text: tr("下注积分") }), amount, btnBet, btnWithdraw, mineBox));
 
     const panel = el("div", { class: "game-panel table-panel" },
         el("div", { class: "d-flex justify-content-between align-items-center flex-wrap gap-2" },
-            el("h3", { class: "game-title mb-0", text: `👥 ${game.name} · 公共牌桌` }),
+            el("h3", { class: "game-title mb-0", text: tr`👥 ${game.name} · 公共牌桌` }),
             el("div", { class: "d-flex align-items-center gap-2 flex-wrap" },
                 badgeRound, badgeOnline,
-                el("button", { class: "btn btn-sm btn-outline-light", text: "🧍 单人游玩",
+                el("button", { class: "btn btn-sm btn-outline-light", text: tr("🧍 单人游玩"),
                     onClick: () => { stopTablePolling(); switchGame(game.id); } }),
-                el("button", { class: "btn btn-sm btn-outline-warning", text: "🚪 离开牌桌",
+                el("button", { class: "btn btn-sm btn-outline-warning", text: tr("🚪 离开牌桌"),
                     onClick: leaveTable }))),
         phaseBar,
         el("div", { class: "table-board mt-2" }),
@@ -162,7 +162,7 @@ async function pollTable() {
     try {
         const st = await ctl.Api.get(`/api/tables/${ctl.gid}`);
         if (!st.ok) {
-            ctl.showToast(st.error || "牌桌不可用", "error");
+            ctl.showToast(st.error || tr("牌桌不可用"), "error");
             stopTablePolling();
             return;
         }
@@ -194,8 +194,8 @@ function applyTableState(ctl, st) {
     renderMine(ctl, t);
     renderHistory(ctl, t);
 
-    ctl.badgeRound.textContent = `第 ${t.round_no} 局`;
-    ctl.badgeOnline.textContent = `在线 ${t.online}`;
+    ctl.badgeRound.textContent = tr`第 ${t.round_no} 局`;
+    ctl.badgeOnline.textContent = tr`在线 ${t.online}`;
 
     // 开牌中：下发的 steps 全桌一致 —— 只在本端"第一次看到这一局"时播放动画
     if (t.phase === "dealing" && st.steps && st.steps.length) {
@@ -217,13 +217,13 @@ function applyTableState(ctl, st) {
 function renderPhase(ctl) {
     const t = ctl.meta;
     if (!t) return;
-    const names = { betting: "下注中", dealing: "开牌中", payout: "结算中" };
+    const names = { betting: tr("下注中"), dealing: tr("开牌中"), payout: tr("结算中") };
     ctl.phaseName.textContent = names[t.phase] || t.phase;
     ctl.phaseName.className = "badge " + (t.phase === "betting" ? "text-bg-success"
         : t.phase === "dealing" ? "text-bg-warning" : "text-bg-info");
     ctl.phaseCount.textContent = t.phase === "betting"
-        ? `剩余 ${ctl.localLeft.toFixed(1)}s（下注窗口）`
-        : `${ctl.localLeft.toFixed(1)}s 后进入下一阶段`;
+        ? tr`剩余 ${ctl.localLeft.toFixed(1)}s（下注窗口）`
+        : tr`${ctl.localLeft.toFixed(1)}s 后进入下一阶段`;
     const ratio = Math.max(0, Math.min(1, ctl.localLeft / (ctl.localTotal || 1)));
     ctl.phaseFill.style.width = (ratio * 100).toFixed(1) + "%";
 }
@@ -254,20 +254,20 @@ function renderSeats(ctl, t) {
     ctl.seatsArea.innerHTML = "";
     const seats = t.seats || [];
     ctl.seatsArea.append(el("div", { class: "d-flex align-items-center gap-2 flex-wrap" },
-        el("span", { class: "fw-semibold small", text: "座位表" }),
+        el("span", { class: "fw-semibold small", text: tr("座位表") }),
         el("span", { class: "small text-secondary",
-            text: `${seats.filter((s) => s.online).length} 人在线 / 本轮共下注 ${t.total_bet} 积分` })));
+            text: tr`${seats.filter((s) => s.online).length} 人在线 / 本轮共下注 ${t.total_bet} 积分` })));
     if (!seats.length) {
         ctl.seatsArea.append(el("div", { class: "small text-secondary mt-1",
-            text: "牌桌暂无玩家：下注后就会出现在座位上（也可以先观战）。" }));
+            text: tr("牌桌暂无玩家：下注后就会出现在座位上（也可以先观战）。") }));
         return;
     }
     const grid = el("div", { class: "seat-grid mt-1" });
     for (const s of seats) {
         grid.append(el("div", { class: "seat" + (s.mine ? " seat-mine" : "") },
             el("span", { class: "seat-dot" + (s.online ? " online" : "") }),
-            el("span", { class: "seat-name", text: s.username + (s.mine ? "（我）" : "") }),
-            el("span", { class: "seat-bet", text: s.bet ? `${s.pick_name} · ${s.bet}` : "观战中" })));
+            el("span", { class: "seat-name", text: s.username + (s.mine ? tr("（我）") : "") }),
+            el("span", { class: "seat-bet", text: s.bet ? `${s.pick_name} · ${s.bet}` : tr("观战中") })));
     }
     ctl.seatsArea.append(grid);
 }
@@ -276,10 +276,10 @@ function renderMine(ctl, t) {
     const mine = t.my_bet;
     if (mine) {
         ctl.mineBox.className = "table-mine small text-warning";
-        ctl.mineBox.textContent = `我的注：${t.picks[mine.pick] || mine.pick} · ${mine.bet} 积分`;
+        ctl.mineBox.textContent = tr`我的注：${t.picks[mine.pick] || mine.pick} · ${mine.bet} 积分`;
     } else {
         ctl.mineBox.className = "table-mine small text-secondary";
-        ctl.mineBox.textContent = t.phase === "betting" && !t.sealed ? "本轮未下注" : "本轮未下注（已封盘）";
+        ctl.mineBox.textContent = t.phase === "betting" && !t.sealed ? tr("本轮未下注") : tr("本轮未下注（已封盘）");
     }
 }
 
@@ -287,10 +287,10 @@ function renderHistory(ctl, t) {
     const rows = t.history || [];
     ctl.historyArea.innerHTML = "";
     if (!rows.length) return;
-    ctl.historyArea.append(el("div", { class: "fw-semibold", text: "最近几局" }));
+    ctl.historyArea.append(el("div", { class: "fw-semibold", text: tr("最近几局") }));
     for (const h of rows.slice(0, 6)) {
         ctl.historyArea.append(el("div", { class: "history-row",
-            text: `第 ${h.round_no} 局：${h.summary}（${h.players} 人共 ${h.total_bet} 积分）` }));
+            text: tr`第 ${h.round_no} 局：${h.summary}（${h.players} 人共 ${h.total_bet} 积分）` }));
     }
 }
 
@@ -299,11 +299,11 @@ function renderResults(ctl, results) {
     if (!results || !results.length) return;
     const mine = results.find((r) => r.username === ctl.me);
     if (mine) ctl.resultArea.append(resultBanner({ ...mine, net: mine.net, total_bet: mine.bet }));
-    const box = el("div", { class: "mt-2" }, el("div", { class: "small fw-semibold", text: "本局各家输赢" }));
+    const box = el("div", { class: "mt-2" }, el("div", { class: "small fw-semibold", text: tr("本局各家输赢") }));
     for (const r of results) {
         const cls = r.net > 0 ? "text-success" : r.net < 0 ? "text-danger" : "text-secondary";
         box.append(el("div", { class: `small ${cls}`,
-            text: `${r.username}：押 ${r.pick_name} ${r.bet} → 返还 ${r.amount}（净 ${r.net > 0 ? "+" : ""}${r.net}）` }));
+            text: tr`${r.username}：押 ${r.pick_name} ${r.bet} → 返还 ${r.amount}（净 ${r.net > 0 ? "+" : ""}${r.net}）` }));
     }
     ctl.resultArea.append(box);
 }
@@ -348,24 +348,24 @@ function paintBoard(ctl, board) {
 async function placeTableBet() {
     const ctl = tableCtl;
     if (!ctl) return;
-    if (!ctl.selected) return showToast("请先选择押注项", "error");
+    if (!ctl.selected) return showToast(tr("请先选择押注项"), "error");
     const bet = parseInt(ctl.amount.value, 10);
-    if (!bet || bet <= 0) return showToast("请输入有效的下注金额", "error");
+    if (!bet || bet <= 0) return showToast(tr("请输入有效的下注金额"), "error");
     const resp = await ctl.Api.post(`/api/tables/${ctl.gid}/bet`, { pick: ctl.selected, bet: bet });
-    if (!resp.ok) return showToast(resp.error || "下注失败", "error");
+    if (!resp.ok) return showToast(resp.error || tr("下注失败"), "error");
     applyTableState(ctl, resp);
     await refreshStats();
-    showToast(`已下注 ${bet} 积分`, "success");
+    showToast(tr`已下注 ${bet} 积分`, "success");
 }
 
 async function withdrawTableBet() {
     const ctl = tableCtl;
     if (!ctl) return;
     const resp = await ctl.Api.post(`/api/tables/${ctl.gid}/withdraw`, {});
-    if (!resp.ok) return showToast(resp.error || "撤注失败", "error");
+    if (!resp.ok) return showToast(resp.error || tr("撤注失败"), "error");
     applyTableState(ctl, resp);
     await refreshStats();
-    showToast(`已撤回，退回 ${resp.refund} 积分`, "info");
+    showToast(tr`已撤回，退回 ${resp.refund} 积分`, "info");
 }
 
 /* ------------------------------------------------------------------
@@ -383,8 +383,8 @@ tableRenderers.baccarat = {
         ctl.playerZone = el("div", { class: "cards min-height" });
         ctl.boardArea.innerHTML = "";
         ctl.boardArea.append(
-            el("div", { class: "hand-label", text: "庄家" }), ctl.bankerZone,
-            el("div", { class: "hand-label", text: "闲家" }), ctl.playerZone,
+            el("div", { class: "hand-label", text: tr("庄家") }), ctl.bankerZone,
+            el("div", { class: "hand-label", text: tr("闲家") }), ctl.playerZone,
             el("div", { class: "table-summary small text-warning mt-1" }));
         ctl.summaryEl = ctl.boardArea.querySelector(".table-summary");
         ctl.stepHandlers = {
@@ -399,8 +399,8 @@ tableRenderers.baccarat = {
         this.caption(ctl, b);
     },
     caption(ctl, b) {
-        ctl.summaryEl.textContent = `本局：闲 ${b.player_cards.join(" ")} → ${b.player_total} 点　|　`
-            + `庄 ${b.banker_cards.join(" ")} → ${b.banker_total} 点　→　【${b.winner_name}】胜`;
+        ctl.summaryEl.textContent = tr`本局：闲 ${b.player_cards.join(" ")} → ${b.player_total} 点　|　`
+            + tr`庄 ${b.banker_cards.join(" ")} → ${b.banker_total} 点　→　【${b.winner_name}】胜`;
         ctl.summaryEl.className = "table-summary small mt-1 fw-bold " +
             (b.winner === "tie" ? "text-secondary" : b.winner === "banker" ? "text-danger" : "text-info");
     },
@@ -433,8 +433,8 @@ tableRenderers.sicbo = {
         this.caption(ctl, b);
     },
     caption(ctl, b) {
-        const tag = b.is_triple ? "三颗同点 · 全围！" : (b.total >= 11 ? "大" : "小");
-        ctl.summaryEl.textContent = `本局：${b.dice.join("-")} 合计 ${b.total} 点 · ${tag}`;
+        const tag = b.is_triple ? tr("三颗同点 · 全围！") : (b.total >= 11 ? tr("大") : tr("小"));
+        ctl.summaryEl.textContent = tr`本局：${b.dice.join("-")} 合计 ${b.total} 点 · ${tag}`;
     },
 };
 
@@ -460,10 +460,10 @@ tableRenderers.roulette = {
     },
     caption(ctl, b) {
         ctl.rouletteBox.querySelectorAll(".roulette-ball-final").forEach((n) => n.remove());
-        const colorName = b.color === "red" ? "红色" : b.color === "green" ? "绿色" : "黑色";
+        const colorName = b.color === "red" ? tr("红色") : b.color === "green" ? tr("绿色") : tr("黑色");
         ctl.rouletteBox.append(el("div", { class: "roulette-ball-final" },
             el("div", { class: `roulette-ball ${b.color}`, text: String(b.number) }),
             el("span", { class: "ms-2", text: `${colorName} ${b.number}` })));
-        ctl.summaryEl.textContent = `本局开出：${colorName} ${b.number}`;
+        ctl.summaryEl.textContent = tr`本局开出：${colorName} ${b.number}`;
     },
 };

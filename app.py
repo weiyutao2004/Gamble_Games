@@ -24,6 +24,7 @@ from flask import Flask, abort, redirect, render_template, request
 from flask.json.provider import DefaultJSONProvider
 
 from casino.routes.api import bp as api_bp, session_username
+from casino.localization import configure_localization, ui_text
 
 
 def _finite_number(raw):
@@ -106,6 +107,7 @@ def create_app(rng_seed: int | None = None, bootstrap_admin: bool = True) -> Fla
         MAX_CONTENT_LENGTH=config.MAX_REQUEST_BODY,
     )
     app.register_blueprint(api_bp)
+    configure_localization(app)
 
     @app.after_request
     def protect_response(response):
@@ -154,8 +156,8 @@ def create_app(rng_seed: int | None = None, bootstrap_admin: bool = True) -> Fla
 
     @app.errorhandler(403)
     def forbidden(_err):
-        return ("<h3>403 · 需要管理员权限</h3>"
-                "<p><a href='/'>返回大厅</a> &nbsp;|&nbsp; <a href='/login'>切换账号</a></p>", 403)
+        return (f"<h3>403 · {ui_text('需要管理员权限')}</h3>"
+                f"<p><a href='/'>{ui_text('🎰 返回大厅')}</a></p>", 403)
 
     return app
 

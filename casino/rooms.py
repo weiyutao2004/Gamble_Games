@@ -801,7 +801,8 @@ class PokerRoom:
             return {"seated": False, "seat": None}
         seat = self.seats[idx]
         hand = self.hand
-        can_act = bool(hand) and self.phase in STREETS and seat.can_act() and not hand.get("runout")
+        can_act = (bool(hand) and hand["actor"] == idx and self.phase in STREETS
+                   and seat.can_act() and not hand.get("runout"))
         top = self._top_bet() if can_act else 0
         to_call = max(0, top - seat.street_bet) if can_act else 0
         max_to = seat.street_bet + seat.stack

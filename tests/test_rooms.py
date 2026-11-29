@@ -247,6 +247,9 @@ def test_满两人自动开手_单挑按钮即小盲(two_clients, frozen_rooms):
     assert view["pot"] == SB + BB
     assert view["dealer_seat"] == 0 and view["sb_seat"] == 0 and view["bb_seat"] == 1
     assert view["actor"] == "alice"                  # 单挑：小盲（=按钮）翻牌前先行动
+    assert view["me"]["can_act"] and view["me"]["can_call"]
+    waiting = _room_state(bob)["me"]
+    assert not any(waiting[key] for key in ("can_act", "can_check", "can_call", "can_raise", "can_all_in"))
     assert _seat(view, "alice")["is_sb"] and _seat(view, "bob")["is_bb"]
     assert _seat(view, "alice")["street_bet"] == SB
     assert _seat(view, "bob")["street_bet"] == BB

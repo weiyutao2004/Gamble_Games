@@ -130,7 +130,7 @@ function drawLineChart(canvas, labels, series, opts = {}) {
         ctx.fillStyle = opts.hline.color || "#ff8787";
         ctx.fillRect(lx, 8, 12, 4);
         ctx.fillStyle = "#cfd5e0";
-        ctx.fillText("理论 " + opts.hline.label, lx + 16, 13);
+        ctx.fillText(tr`理论 ${opts.hline.label}`, lx + 16, 13);
     }
 }
 /* ---------------- 柱状图 ---------------- */

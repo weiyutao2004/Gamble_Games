@@ -1,0 +1,390 @@
+[
+  [
+    "参数 ([a-z_]+) 必须是有限数字",
+    "{0} must be a finite number."
+  ],
+  [
+    "参数 ([a-z_]+) 必须是数字",
+    "{0} must be numeric."
+  ],
+  [
+    "参数 ([a-z_]+) 不能小于 ([\\d.]+)",
+    "{0} must be at least {1}."
+  ],
+  [
+    "参数 ([a-z_]+) 不能大于 ([\\d.]+)",
+    "{0} cannot exceed {1}."
+  ],
+  [
+    "该玩法最低下注为 (\\d+)",
+    "The minimum bet is {0} points."
+  ],
+  [
+    "该玩法最高下注为 (\\d+)",
+    "The maximum bet is {0} points."
+  ],
+  [
+    "买入金额需在 (\\d+)~(\\d+) 之间",
+    "Buy-in must be between {0} and {1} points."
+  ],
+  [
+    "积分不足，需要 (\\d+) 积分",
+    "You need {0} points."
+  ],
+  [
+    "积分不足，本次追加需要 (\\d+) 积分",
+    "You need {0} more points for this action."
+  ],
+  [
+    "余额不足：本局开局共需 (\\d+) 积分",
+    "You need {0} points to start this hand."
+  ],
+  [
+    "(.{2,16}) 买入 (\\d+) 入座",
+    "{0} took a seat for {1} points."
+  ],
+  [
+    "(.{2,16}) 请求离桌（本手结束后兑现）",
+    "{0} will leave after this hand."
+  ],
+  [
+    "(.{2,16}) 离桌，兑现 (\\d+)",
+    "{0} left and cashed out {1} chips."
+  ],
+  [
+    "(.{2,16}) 的座位与筹码 (\\d+) 已被重置丢弃",
+    "{0}’s seat and {1} chips were reset."
+  ],
+  [
+    "(.{2,16}) 弃牌（离桌）",
+    "{0} folded before leaving."
+  ],
+  [
+    "(.{2,16}) 弃牌",
+    "{0} folded."
+  ],
+  [
+    "(.{2,16}) 过牌",
+    "{0} checked."
+  ],
+  [
+    "(.{2,16}) 跟注 (\\d+)（全下）",
+    "{0} called {1} and went all-in."
+  ],
+  [
+    "(.{2,16}) 跟注 (\\d+)",
+    "{0} called {1}."
+  ],
+  [
+    "(.{2,16}) 下注 (\\d+)",
+    "{0} bet {1}."
+  ],
+  [
+    "(.{2,16}) 加注到 (\\d+)",
+    "{0} raised to {1}."
+  ],
+  [
+    "(.{2,16}) 全下 (\\d+)",
+    "{0} went all-in for {1}."
+  ],
+  [
+    "跟注 (\\d+)（全下）",
+    "Called {0} (all-in)"
+  ],
+  [
+    "跟注 (\\d+)",
+    "Called {0}"
+  ],
+  [
+    "加注到 (\\d+)",
+    "Raised to {0}"
+  ],
+  [
+    "下注 (\\d+)",
+    "Bet {0}"
+  ],
+  [
+    "全下 (\\d+)",
+    "All-in for {0}"
+  ],
+  [
+    "(.{2,16}) 未被跟注的 (\\d+) 退回",
+    "{0} received {1} uncalled chips back."
+  ],
+  [
+    "(.{2,16}) 超时，自动过牌",
+    "{0} checked on timeout."
+  ],
+  [
+    "(.{2,16}) 超时，自动弃牌（连续 (\\d+) 手）",
+    "{0} folded on timeout ({1} consecutive hands)."
+  ],
+  [
+    "(.{2,16}) 连续 (\\d+) 手未操作，本手结束后自动离桌",
+    "{0} will leave after timing out in {1} consecutive hands."
+  ],
+  [
+    "—— (.{2,3})：(.{1,80}) ——",
+    "{~0}: {1}"
+  ],
+  [
+    "发牌：(.{1,80})",
+    "Dealt: {0}"
+  ],
+  [
+    "第 (\\d+) 手开始（盲注 (\\d+)/(\\d+)）",
+    "Hand {0} began (blinds {1}/{2})."
+  ],
+  [
+    "按钮位：(.{2,16}) · 小盲：(.{2,16}) · 大盲：(.{2,16})",
+    "Button: {0} · Small blind: {1} · Big blind: {2}"
+  ],
+  [
+    "第 (\\d+) 手 · 底池 (\\d+) · (.{2,16}) 收下（其他人弃牌）",
+    "Hand {0} · Pot {1} · {2} wins after everyone else folds."
+  ],
+  [
+    "第 (\\d+) 手 · 底池 (\\d+) · (.{1,180})",
+    "Hand {0} · Pot {1} · {~2}"
+  ],
+  [
+    "筹码不足，最多只能加到 (\\d+)",
+    "Insufficient chips. You can raise to at most {0}."
+  ],
+  [
+    "加注额必须高于当前最高投入 (\\d+)",
+    "A raise must exceed the current bet of {0}."
+  ],
+  [
+    "最小加注要加到 (\\d+)（或直接全下）",
+    "Raise to at least {0} or go all-in."
+  ],
+  [
+    "当前要跟注 (\\d+) 才能继续，不能过牌",
+    "You must call {0} to stay in this hand."
+  ],
+  [
+    "无效动作：([a-z_]{0,20})",
+    "Invalid action: {0}"
+  ],
+  [
+    "累计借款不能超过总积分的 (\\d+)%（含未结清欠款，当前还可借 ([\\d.]+) 积分）",
+    "Total loans, including existing debt, cannot exceed {0}% of your points. You can still borrow {1} points."
+  ],
+  [
+    "借款申请成功（第 (\\d+) 笔），(\\d+) 天后需偿还 ([\\d.]+) 积分",
+    "Loan {0} approved. Pay {2} points in {1} days."
+  ],
+  [
+    "还款金额超过应还总额（(\\d+) 积分）",
+    "Payment exceeds the balance of {0} points."
+  ],
+  [
+    "归还金额超过未归还注资（(\\d+) 积分）",
+    "Payment exceeds the outstanding advance of {0} points."
+  ],
+  [
+    "还款成功，本次扣除 (\\d+) 积分",
+    "Payment complete. {0} points deducted."
+  ],
+  [
+    "归还注资成功，本次扣除 (\\d+) 积分",
+    "Advance repaid. {0} points deducted."
+  ],
+  [
+    "已向 (.{2,16}) 注资 (\\d+) 积分（须归还）",
+    "Advanced {1} points to {0}. Repayment required."
+  ],
+  [
+    "和局！庄闲各 (\\d+) 点，押对 和，赔 8:1",
+    "Tie at {0}. The Tie bet pays 8:1."
+  ],
+  [
+    "闲家 (\\d+) 点 胜 庄家 (\\d+) 点，押中 闲，赔 1:1",
+    "Player wins {0}–{1}. The Player bet pays 1:1."
+  ],
+  [
+    "庄家 (\\d+) 点 胜 闲家 (\\d+) 点，押中 庄，赔 0.95:1（抽水 5%）",
+    "Banker wins {0}–{1}. The Banker bet pays 0.95:1 after commission."
+  ],
+  [
+    "庄闲和点为 (\\d+)，押注退回",
+    "Both hands tie at {0}. Stake returned."
+  ],
+  [
+    "开牌【(庄|闲|和)】胜，闲 (\\d+) 点 vs 庄 (\\d+) 点，押注【(庄|闲|和)】未中",
+    "{~0} wins. Player {1} vs Banker {2}. The {~3} bet lost."
+  ],
+  [
+    "(庄|闲|和)胜 · 闲 (\\d+) : 庄 (\\d+)",
+    "{~0} wins · Player {1} vs Banker {2}"
+  ],
+  [
+    "玩家 (\\d+) 点胜 庄家 (\\d+) 点",
+    "Player wins {0}–{1}."
+  ],
+  [
+    "庄家 (\\d+) 点胜 玩家 (\\d+) 点",
+    "Dealer wins {0}–{1}."
+  ],
+  [
+    "双方 (\\d+) 点，平局退注",
+    "Both hands total {0}. Stake returned."
+  ],
+  [
+    "要牌：(.{1,10})",
+    "Hit: {0}"
+  ],
+  [
+    "庄家要牌：(.{1,10})",
+    "Dealer draws: {0}"
+  ],
+  [
+    "命中 (\\d+) 条线，总赔率 (\\d+):1",
+    "{0} paylines hit. Combined payout: {1}:1."
+  ],
+  [
+    "开出 ([^，]{1,35})，押中【([^】]{1,40})】赔 ([\\d.]+):1",
+    "Result: {~0}. {~1} pays {2}:1."
+  ],
+  [
+    "开出 ([^，]{1,35})，押【([^】]{1,40})】未中",
+    "Result: {~0}. {~1} lost."
+  ],
+  [
+    "开出 (红|黑|绿) (\\d+)",
+    "Result: {~0} {1}"
+  ],
+  [
+    "(红|黑|绿) ?(\\d+)",
+    "{~0} {1}"
+  ],
+  [
+    "号 (\\d+)",
+    "Number {0}"
+  ],
+  [
+    "第 ?(\\d+) ?列",
+    "Column {0}"
+  ],
+  [
+    "(大|小|单|双|红|黑|庄|闲|和) ([\\d.]+:[\\d.]+)",
+    "{~0} {1}"
+  ],
+  [
+    "单号 (\\d+) ([\\d.]+:[\\d.]+)",
+    "Straight {0} {1}"
+  ],
+  [
+    "骰子 ([^，]{1,50}) 合计 (\\d+) 点，押中【([^】]{1,40})】赔 ([\\d.]+):1",
+    "Dice {0}, total {1}. {~2} pays {3}:1."
+  ],
+  [
+    "骰子 ([^，]{1,50}) 合计 (\\d+) 点，押【([^】]{1,40})】未中",
+    "Dice {0}, total {1}. {~2} lost."
+  ],
+  [
+    "(.{1,45}) 合计 (\\d+) 点 · (.{1,15})",
+    "{0}, total {1} · {~2}"
+  ],
+  [
+    "指定全围 (\\d+) 点",
+    "Triple {0}"
+  ],
+  [
+    "点数和 (\\d+)（([\\d.]+:[\\d.]+)）",
+    "Total {0} ({1})"
+  ],
+  [
+    "玩家【([^】]{1,20})】胜 庄家【([^】]{1,20})】",
+    "Player wins with {~0} against the dealer’s {~1}."
+  ],
+  [
+    "玩家【([^】]{1,20})】负 庄家【([^】]{1,20})】",
+    "Player’s {~0} loses to the dealer’s {~1}."
+  ],
+  [
+    "双方都是【([^】]{1,20})】，炸平退注",
+    "Both have {~0}. Stake returned."
+  ],
+  [
+    "换牌：保留(\\d+)张，重发(\\d+)张",
+    "Held {0}, drew {1}."
+  ],
+  [
+    "最后牌型【([^】]{1,20})】，赔([\\d.]+):1",
+    "{~0} pays {1}:1."
+  ],
+  [
+    "最终牌型【([^】]{1,20})】，未中奖",
+    "{~0} does not pay."
+  ],
+  [
+    "一对 (\\S{1,2})",
+    "Pair of {0}"
+  ],
+  [
+    "(.{1,20}) ([\\d.]+):1",
+    "{~0} {1}:1"
+  ],
+  [
+    "(\\d+) 倍",
+    "{0}×"
+  ],
+  [
+    "(小盲|大盲) (\\d+)",
+    "{~0} {1}"
+  ],
+  [
+    "(小盲|大盲) (\\d+)（全下）",
+    "{~0} {1} (all-in)"
+  ],
+  [
+    "(.{2,16})【([^】]{1,20})】 \\+(-?\\d+)",
+    "{0} [{~1}] {2} net"
+  ],
+  [
+    "满凯利下注比例 ([\\d.]+)%；半凯利 ([\\d.]+)%（波动更小）。超过 2 倍凯利长期必然破产。",
+    "Full Kelly: {0}%. Half Kelly: {1}%. Oversized bets can reduce long-run growth."
+  ],
+  [
+    "([^；]{1,160})；三条边注：(.{1,35})",
+    "{~0} Trips side bet: {~1}."
+  ],
+  [
+    "([^，]{1,20})，三条边注不中",
+    "{~0}. The Trips side bet lost."
+  ],
+  [
+    "下底注 (\\d+) \\+ 盲注 (\\d+)",
+    "Posted ante {0} and blind {1}."
+  ],
+  [
+    "下底注 (\\d+) \\+ 盲注 (\\d+) \\+ 三条边注 (\\d+)",
+    "Posted ante {0}, blind {1}, and Trips side bet {2}."
+  ],
+  [
+    "(\\d+) 倍下注（(\\d+) 积分）",
+    "Bet {0}× ({1} points)."
+  ],
+  [
+    "弃牌，输掉底注与盲注 (\\d+) 积分",
+    "Folded and forfeited {0} points in ante and blind."
+  ],
+  [
+    "你的【([^】]{1,20})】胜庄家【([^】]{1,20})】（([^）]{1,25})）",
+    "Your {~0} beats the dealer’s {~1}. {~2}."
+  ],
+  [
+    "庄家【([^】]{1,20})】胜你的【([^】]{1,20})】",
+    "The dealer’s {~0} beats your {~1}."
+  ],
+  [
+    "庄家不合格（([^）]{1,20})）但牌更大，底注退还",
+    "The dealer has a higher {~0} but does not qualify. Ante returned."
+  ],
+  [
+    "双方同为【([^】]{1,20})】，平局，底注/下注/盲注全部退还",
+    "Both have {~0}. The ante, play bet, and blind were returned."
+  ]
+]

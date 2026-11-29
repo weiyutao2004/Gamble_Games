@@ -25,7 +25,7 @@ function stepDelay(type) {
 
 // 通用“游戏规则”按钮：点击打开 main.js 的 openRules 弹窗
 function ruleButton(game) {
-    return el("button", { class: "btn btn-outline-warning btn-sm", text: "📖 游戏规则",
+    return el("button", { class: "btn btn-outline-warning btn-sm", text: tr("📖 游戏规则"),
         onClick: () => openRules(game) });
 }
 
@@ -37,8 +37,8 @@ function resultBanner(data) {
     const cls = net > 0 ? "win" : net < 0 ? "lose" : "push";
     const sign = net > 0 ? "+" : "";
     return el("div", { class: `result-banner ${cls}` },
-        el("span", { class: "msg", text: data.message || "完成" }),
-        el("span", { text: `下注 ${data.total_bet} | 返还 ${data.amount} | 净${sign}${net} 积分` }));
+        el("span", { class: "msg", text: data.message || tr("完成") }),
+        el("span", { text: tr`下注 ${data.total_bet} | 返还 ${data.amount} | 净${sign}${net} 积分` }));
 }
 
 /* ------------------------------------------------------------------
@@ -56,9 +56,9 @@ function oneShotPanel(ctl) {
         el("div", { class: "d-flex align-items-center justify-content-between gap-2 flex-wrap" },
             el("p", { class: "game-desc text-secondary mb-0", text: ctl.game.description }),
             ruleButton(ctl.game)),
-        el("p", { class: "payout-list mb-0", text: "赔率：" + (ctl.game.payouts || []).map(([n, o]) => `${n} ${o}`).join(" · ") }),
+        el("p", { class: "payout-list mb-0", text: tr("赔率：") + (ctl.game.payouts || []).map(([n, o]) => `${n} ${o}`).join(" · ") }),
         el("div", { class: "bet-row mt-2" },
-            el("label", { class: "mb-0 me-2", text: "下注积分" }), bet),
+            el("label", { class: "mb-0 me-2", text: tr("下注积分") }), bet),
     );
     panel.appendChild(processArea);
     panel.appendChild(resultArea);
@@ -92,7 +92,7 @@ async function playSteps(ctl, steps) {
 ------------------------------------------------------------------ */
 async function runGame(ctl, options, renderFinalOverride) {
     const bet = parseInt(ctl.bet.value, 10);
-    if (!bet || bet <= 0) { ctl.showToast("请输入有效下注金额", "error"); return; }
+    if (!bet || bet <= 0) { ctl.showToast(tr("请输入有效下注金额"), "error"); return; }
 
     ctl.showSpinner(true);
     // 清空过程区但保留渲染器预建的牌区/骰区/转盘等元素（避免脱离 DOM 导致动画不显示）
@@ -103,7 +103,7 @@ async function runGame(ctl, options, renderFinalOverride) {
     const resp = await ctl.Api.post(`/api/games/${ctl.game.id}/play`, { bet, options });
     ctl.showSpinner(false);
     await ctl.refreshStats();
-    if (!resp.ok) { ctl.showToast(resp.error || "对局失败", "error"); return; }
+    if (!resp.ok) { ctl.showToast(resp.error || tr("对局失败"), "error"); return; }
 
     await playSteps(ctl, resp.steps);                 // 播放分步动画
 
@@ -148,8 +148,8 @@ gameRenderers.baccarat = (ctl) => {
     ctl.playerZone = el("div", { class: "cards min-height" });
     ctl.processArea.innerHTML = "";
     ctl.processArea.append(
-        el("div", { class: "hand-label", text: "庄家" }), ctl.bankerZone,
-        el("div", { class: "hand-label", text: "闲家" }), ctl.playerZone);
+        el("div", { class: "hand-label", text: tr("庄家") }), ctl.bankerZone,
+        el("div", { class: "hand-label", text: tr("闲家") }), ctl.playerZone);
 
     ctl.stepHandlers = {
         deal: (c, d) => dealCardInto(d.zone === "player" ? c.playerZone : c.bankerZone, d.card, d.hidden),
@@ -157,20 +157,20 @@ gameRenderers.baccarat = (ctl) => {
     ctl.resetZones = () => { ctl.bankerZone.innerHTML = ""; ctl.playerZone.innerHTML = ""; };
     ctl.renderFinal = (c, box, final) => {
         const d = final.details;
-        box.append(el("div", { class: "mini-row", text: `闲家 ${d.player_cards.join(" ")}  →  ${d.player_total} 点` }));
-        box.append(el("div", { class: "mini-row", text: `庄家 ${d.banker_cards.join(" ")}  →  ${d.banker_total} 点` }));
+        box.append(el("div", { class: "mini-row", text: tr`闲家 ${d.player_cards.join(" ")}  →  ${d.player_total} 点` }));
+        box.append(el("div", { class: "mini-row", text: tr`庄家 ${d.banker_cards.join(" ")}  →  ${d.banker_total} 点` }));
     };
 
-    panel.append(el("p", { class: "mb-1 small text-secondary", text: "押哪一方？（按发牌顺序逐张亮牌）" }));
+    panel.append(el("p", { class: "mb-1 small text-secondary", text: tr("押哪一方？（按发牌顺序逐张亮牌）") }));
     panel.append(chipGroup([
-        { val: "player", label: "闲 1:1" },
-        { val: "banker", label: "庄 0.95:1" },
-        { val: "tie", label: "和 8:1" },
+        { val: "player", label: tr("闲 1:1") },
+        { val: "banker", label: tr("庄 0.95:1") },
+        { val: "tie", label: tr("和 8:1") },
     ], (v) => { pick = v; }, "player"));
-    panel.append(el("button", { class: "btn btn-warning mt-2", text: "🚀 开牌", onClick: () => runGame(ctl, { pick }) }));
+    panel.append(el("button", { class: "btn btn-warning mt-2", text: tr("🚀 开牌"), onClick: () => runGame(ctl, { pick }) }));
     // 多人模式入口：同一局牌面，全桌共享结果
     panel.append(el("div", { class: "mt-2" },
-        el("button", { class: "btn btn-sm btn-outline-info", text: "👥 加入多人牌桌（与其他在线玩家同桌下注）",
+        el("button", { class: "btn btn-sm btn-outline-info", text: tr("👥 加入多人牌桌（与其他在线玩家同桌下注）"),
             onClick: () => switchTable("baccarat") })));
 };
 
@@ -201,19 +201,19 @@ gameRenderers.sicbo = (ctl) => {
     };
     ctl.renderFinal = (c, box, final) => {
         const d = final.details;
-        const line = d.is_triple ? "三颗同点 —— 全围！" : `三骰合计 ${d.total} 点`;
+        const line = d.is_triple ? tr("三颗同点 —— 全围！") : tr`三骰合计 ${d.total} 点`;
         box.append(el("div", { class: "mini-row", text: line }));
     };
 
-    panel.append(el("p", { class: "mb-1 small text-secondary", text: "押大/小/单/双，或任一全围" }));
+    panel.append(el("p", { class: "mb-1 small text-secondary", text: tr("押大/小/单/双，或任一全围") }));
     panel.append(chipGroup([
-        { val: "big", label: "大 1:1" },
-        { val: "small", label: "小 1:1" },
-        { val: "odd", label: "单 1:1" },
-        { val: "even", label: "双 1:1" },
-        { val: "triple_any", label: "任一全围 24:1" },
+        { val: "big", label: tr("大 1:1") },
+        { val: "small", label: tr("小 1:1") },
+        { val: "odd", label: tr("单 1:1") },
+        { val: "even", label: tr("双 1:1") },
+        { val: "triple_any", label: tr("任一全围 24:1") },
     ], (v) => { sel = { kind: v, value: null }; }, "big"));
-    panel.append(el("button", { class: "btn btn-warning mt-2", text: "🎲 摇骰子", onClick: () => runGame(ctl, sel) }));
+    panel.append(el("button", { class: "btn btn-warning mt-2", text: tr("🎲 摇骰子"), onClick: () => runGame(ctl, sel) }));
 };
 
 
@@ -242,17 +242,17 @@ gameRenderers.roulette = (ctl) => {
         const d = final.details;
         box.append(el("div", { class: "roulette-ball-final" },
             el("div", { class: `roulette-ball ${d.color === "red" ? "red" : d.color === "green" ? "green" : "black"}`, text: String(d.number) }),
-            el("span", { class: "ms-2", text: d.color === "red" ? "红色" : d.color === "green" ? "绿色" : "黑色" + " " + d.number })));
+            el("span", { class: "ms-2", text: d.color === "red" ? tr("红色") : d.color === "green" ? tr("绿色") : tr("黑色") + " " + d.number })));
     };
 
-    panel.append(el("p", { class: "mb-1 small text-secondary", text: "选择投注类型与目标" }));
+    panel.append(el("p", { class: "mb-1 small text-secondary", text: tr("选择投注类型与目标") }));
     panel.append(chipGroup([
-        { val: "straight", label: "单号 35:1" },
-        { val: "color", label: "红/黑 1:1" },
-        { val: "odd_even", label: "单/双 1:1" },
-        { val: "low_high", label: "低/高 1:1" },
-        { val: "dozen", label: "区域 2:1" },
-        { val: "column", label: "列 2:1" },
+        { val: "straight", label: tr("单号 35:1") },
+        { val: "color", label: tr("红/黑 1:1") },
+        { val: "odd_even", label: tr("单/双 1:1") },
+        { val: "low_high", label: tr("低/高 1:1") },
+        { val: "dozen", label: tr("区域 2:1") },
+        { val: "column", label: tr("列 2:1") },
     ], (v) => { kind = v; renderValue(); }, "straight"));
 
     const valueBox = el("div", { class: "mt-2" });
@@ -272,20 +272,20 @@ gameRenderers.roulette = (ctl) => {
             }
             valueBox.append(row);
         } else if (kind === "color") {
-            valueBox.append(chipGroup([{ val: "red", label: "🔴 红", cls: "chip-red" }, { val: "black", label: "⚫ 黑", cls: "chip-black" }], (v) => { value = v; renderValue(); }, value));
+            valueBox.append(chipGroup([{ val: "red", label: tr("🔴 红"), cls: "chip-red" }, { val: "black", label: tr("⚫ 黑"), cls: "chip-black" }], (v) => { value = v; renderValue(); }, value));
         } else if (kind === "odd_even") {
-            valueBox.append(chipGroup([{ val: "odd", label: "奇数" }, { val: "even", label: "偶数" }], (v) => { value = v; renderValue(); }, value));
+            valueBox.append(chipGroup([{ val: "odd", label: tr("奇数") }, { val: "even", label: tr("偶数") }], (v) => { value = v; renderValue(); }, value));
         } else if (kind === "low_high") {
-            valueBox.append(chipGroup([{ val: "low", label: "低 1-18" }, { val: "high", label: "高 19-36" }], (v) => { value = v; renderValue(); }, value));
+            valueBox.append(chipGroup([{ val: "low", label: tr("低 1-18") }, { val: "high", label: tr("高 19-36") }], (v) => { value = v; renderValue(); }, value));
         } else if (kind === "dozen") {
             valueBox.append(chipGroup([{ val: "1", label: "1-12" }, { val: "2", label: "13-24" }, { val: "3", label: "25-36" }], (v) => { value = v; renderValue(); }, value));
         } else if (kind === "column") {
-            valueBox.append(chipGroup([{ val: "1", label: "第 1 列" }, { val: "2", label: "第 2 列" }, { val: "3", label: "第 3 列" }], (v) => { value = v; renderValue(); }, value));
+            valueBox.append(chipGroup([{ val: "1", label: tr("第 1 列") }, { val: "2", label: tr("第 2 列") }, { val: "3", label: tr("第 3 列") }], (v) => { value = v; renderValue(); }, value));
         }
     }
     renderValue();
 
-    panel.append(el("button", { class: "btn btn-warning mt-2", text: "🎡 转轮", onClick: () => runGame(ctl, { kind, value }) }));
+    panel.append(el("button", { class: "btn btn-warning mt-2", text: tr("🎡 转轮"), onClick: () => runGame(ctl, { kind, value }) }));
 };
 
 /* ============ 老虎机：三列滚动 -> 逐个停 -> 结果 ============ */
@@ -305,11 +305,11 @@ gameRenderers.slots = (ctl) => {
     ctl.renderFinal = (c, box, final) => {
         const d = final.details;
         if (d.wins && d.wins.length) {
-            box.append(el("div", { class: "slot-wins", text: d.wins.map((w) => `${w.name} ${w.symbol}×3（+${w.multiplier}倍）`).join("，") }));
+            box.append(el("div", { class: "slot-wins", text: d.wins.map((w) => tr`${w.name} ${w.symbol}×3（+${w.multiplier}倍）`).join("，") }));
         }
     };
 
-    panel.append(el("button", { class: "btn btn-warning mt-2", text: "🎰 转动！", onClick: () => runGame(ctl, {}) }));
+    panel.append(el("button", { class: "btn btn-warning mt-2", text: tr("🎰 转动！"), onClick: () => runGame(ctl, {}) }));
 };
 
 /* ============ 扑克·梭哈（默认单步结果，仍统一走 steps 流程） ============ */
@@ -321,8 +321,8 @@ gameRenderers.poker = (ctl) => {
     ctl.pokerDealerZone = el("div", { class: "cards min-height" });
     ctl.processArea.innerHTML = "";
     ctl.processArea.append(
-        el("div", { class: "hand-label", text: "玩家" }), ctl.pokerPlayerZone,
-        el("div", { class: "hand-label", text: "庄家" }), ctl.pokerDealerZone);
+        el("div", { class: "hand-label", text: tr("玩家") }), ctl.pokerPlayerZone,
+        el("div", { class: "hand-label", text: tr("庄家") }), ctl.pokerDealerZone);
 
     ctl.stepHandlers = {
         deal: (c, d) => dealCardInto(d.zone === "dealer" ? c.pokerDealerZone : c.pokerPlayerZone, d.card, d.hidden),
@@ -330,11 +330,11 @@ gameRenderers.poker = (ctl) => {
     ctl.resetZones = () => { ctl.pokerPlayerZone.innerHTML = ""; ctl.pokerDealerZone.innerHTML = ""; };
     ctl.renderFinal = (c, box, final) => {
         const d = final.details;
-        box.append(el("div", { class: "mini-row", text: "玩家：" + d.player_cards.join(" ") + `  ->  【${d.player_hand_name}】` }));
-        box.append(el("div", { class: "mini-row", text: "庄家：" + d.dealer_cards.join(" ") + `  ->  【${d.dealer_hand_name}】` }));
+        box.append(el("div", { class: "mini-row", text: tr("玩家：") + d.player_cards.join(" ") + `  ->  【${d.player_hand_name}】` }));
+        box.append(el("div", { class: "mini-row", text: tr("庄家：") + d.dealer_cards.join(" ") + `  ->  【${d.dealer_hand_name}】` }));
     };
 
-    panel.append(el("button", { class: "btn btn-warning mt-2", text: "🃏 发牌比大小", onClick: () => runGame(ctl, {}) }));
+    panel.append(el("button", { class: "btn btn-warning mt-2", text: tr("🃏 发牌比大小"), onClick: () => runGame(ctl, {}) }));
 };
 
 
@@ -345,11 +345,11 @@ gameRenderers.blackjack = (ctl) => {
         el("div", { class: "d-flex align-items-center justify-content-between gap-2 flex-wrap" },
             el("p", { class: "game-desc text-secondary mb-0", text: ctl.game.description }),
             ruleButton(ctl.game)),
-        el("p", { class: "payout-list mb-0", text: "赔率：" + (ctl.game.payouts || []).map(([n, o]) => `${n} ${o}`).join(" · ") }),
+        el("p", { class: "payout-list mb-0", text: tr("赔率：") + (ctl.game.payouts || []).map(([n, o]) => `${n} ${o}`).join(" · ") }),
         el("div", { class: "bet-row mt-2" },
-            el("label", { class: "mb-0 me-2", text: "下注积分" }),
+            el("label", { class: "mb-0 me-2", text: tr("下注积分") }),
             ctl.bet = el("input", { type: "number", value: "100", min: ctl.game.min_bet, step: "10" }),
-            ctl.dealBtn = el("button", { class: "btn btn-warning", text: "🃏 发牌", onClick: doDeal })));
+            ctl.dealBtn = el("button", { class: "btn btn-warning", text: tr("🃏 发牌"), onClick: doDeal })));
 
     // 过程区：庄/闲两个牌区（元素只建一次，内容和暗牌由 renderState 维护）
     ctl.dealerZone = el("div", { class: "cards min-height" });
@@ -367,14 +367,14 @@ gameRenderers.blackjack = (ctl) => {
     async function request(url, body) {
         const resp = await ctl.Api.post(url, body);
         await ctl.refreshStats();
-        if (!resp.ok) { ctl.showToast(resp.error || "操作失败", "error"); return null; }
+        if (!resp.ok) { ctl.showToast(resp.error || tr("操作失败"), "error"); return null; }
         return resp;
     }
 
     // 发牌（开始一局）
     async function doDeal() {
         const bet = parseInt(ctl.bet.value, 10);
-        if (!bet || bet <= 0) { ctl.showToast("请输入有效下注金额", "error"); return; }
+        if (!bet || bet <= 0) { ctl.showToast(tr("请输入有效下注金额"), "error"); return; }
         ctl.dealerZone.innerHTML = "";
         ctl.playerZone.innerHTML = "";
         ctl.tableBox.innerHTML = "";
@@ -408,18 +408,18 @@ gameRenderers.blackjack = (ctl) => {
             box.append(resultBanner(state));
         } else {
             const row = el("div", { class: "bj-controls" },
-                el("button", { class: "btn btn-outline-light", text: "要牌 Hit", onClick: () => doAct("hit") }),
-                el("button", { class: "btn btn-outline-success", text: "停牌 Stand", onClick: () => doAct("stand") }));
+                el("button", { class: "btn btn-outline-light", text: tr("要牌 Hit"), onClick: () => doAct("hit") }),
+                el("button", { class: "btn btn-outline-success", text: tr("停牌 Stand"), onClick: () => doAct("stand") }));
             if (state.can_double) {
-                row.append(el("button", { class: "btn btn-outline-warning", text: `+${state.total_bet} 双倍 Double`, onClick: () => doAct("double") }));
+                row.append(el("button", { class: "btn btn-outline-warning", text: tr`+${state.total_bet} 双倍 Double`, onClick: () => doAct("double") }));
             }
             box.append(row);
             if (state.events && state.events.length) box.append(el("div", { class: "bj-events", text: state.events.join(" · ") }));
         }
         ctl.tableBox.innerHTML = "";
         ctl.tableBox.append(
-            el("div", { class: "hand-label", text: "庄家" + (state.settled ? `（${state.dealer.total} 点）` : "（第1张明牌）") }), ctl.dealerZone,
-            el("div", { class: "hand-label", text: `玩家（${state.player.total} 点）` }), ctl.playerZone,
+            el("div", { class: "hand-label", text: tr("庄家") + (state.settled ? tr`（${state.dealer.total} 点）` : tr("（第1张明牌）")) }), ctl.dealerZone,
+            el("div", { class: "hand-label", text: tr`玩家（${state.player.total} 点）` }), ctl.playerZone,
             box);
     }
 
@@ -441,11 +441,11 @@ gameRenderers.videopoker = (ctl) => {
         el("div", { class: "d-flex align-items-center justify-content-between gap-2 flex-wrap" },
             el("p", { class: "game-desc text-secondary mb-0", text: ctl.game.description }),
             ruleButton(ctl.game)),
-        el("p", { class: "payout-list mb-0", text: "赔率：" + (ctl.game.payouts || []).map(([n, o]) => `${n} ${o}`).join(" · ") }),
+        el("p", { class: "payout-list mb-0", text: tr("赔率：") + (ctl.game.payouts || []).map(([n, o]) => `${n} ${o}`).join(" · ") }),
         el("div", { class: "bet-row mt-2" },
-            el("label", { class: "mb-0 me-2", text: "下注积分" }),
+            el("label", { class: "mb-0 me-2", text: tr("下注积分") }),
             ctl.bet = el("input", { type: "number", value: "100", min: ctl.game.min_bet, step: "10" }),
-            ctl.dealBtn = el("button", { class: "btn btn-warning", text: "🃏 发牌", onClick: doDeal })));
+            ctl.dealBtn = el("button", { class: "btn btn-warning", text: tr("🃏 发牌"), onClick: doDeal })));
 
     // 过程区：玩家 5 张牌（可点击持牌）
     ctl.playerZone = el("div", { class: "cards min-height" });
@@ -463,13 +463,13 @@ gameRenderers.videopoker = (ctl) => {
     async function request(url, body) {
         const resp = await ctl.Api.post(url, body);
         await ctl.refreshStats();
-        if (!resp.ok) { ctl.showToast(resp.error || "操作失败", "error"); return null; }
+        if (!resp.ok) { ctl.showToast(resp.error || tr("操作失败"), "error"); return null; }
         return resp;
     }
 
     async function doDeal() {
         const bet = parseInt(ctl.bet.value, 10);
-        if (!bet || bet <= 0) { ctl.showToast("请输入有效下注金额", "error"); return; }
+        if (!bet || bet <= 0) { ctl.showToast(tr("请输入有效下注金额"), "error"); return; }
         holds = new Set();
         ctl.playerZone.innerHTML = "";
         ctl.tableBox.innerHTML = "";
@@ -496,7 +496,7 @@ gameRenderers.videopoker = (ctl) => {
         } else {
             holds.add(i);
             cardEl.classList.add("held");
-            cardEl.appendChild(el("span", { class: "vp-hold-badge", text: "持" }));
+            cardEl.appendChild(el("span", { class: "vp-hold-badge", text: tr("持") }));
         }
     }
 
@@ -510,7 +510,7 @@ gameRenderers.videopoker = (ctl) => {
                 elm.addEventListener("click", () => toggleHold(i, elm));
                 if (holds.has(i)) {
                     elm.classList.add("held");
-                    elm.appendChild(el("span", { class: "vp-hold-badge", text: "持" }));
+                    elm.appendChild(el("span", { class: "vp-hold-badge", text: tr("持") }));
                 }
             }
         });
@@ -518,16 +518,16 @@ gameRenderers.videopoker = (ctl) => {
         if (state.settled) {
             box.append(resultBanner(state));
             box.append(el("div", { class: "small text-secondary mt-1",
-                text: `最终牌型：${state.hand?.name || "--"}${state.multiplier ? `（+${state.multiplier}:1）` : ""}` }));
+                text: tr`最终牌型：${state.hand?.name || "--"}${state.multiplier ? `（+${state.multiplier}:1）` : ""}` }));
         } else {
             const row = el("div", { class: "bj-controls" },
-                el("button", { class: "btn btn-outline-light", text: "🔄 换牌（重发未保留的牌）", onClick: doDraw }));
+                el("button", { class: "btn btn-outline-light", text: tr("🔄 换牌（重发未保留的牌）"), onClick: doDraw }));
             box.append(row);
             if (state.events && state.events.length) box.append(el("div", { class: "bj-events", text: state.events.join(" · ") }));
         }
         ctl.tableBox.innerHTML = "";
         ctl.tableBox.append(
-            el("div", { class: "hand-label", text: state.can_draw ? "点击要保留的牌（金色高亮），然后换牌" : (state.settled ? "最终手牌" : "手牌") }),
+            el("div", { class: "hand-label", text: state.can_draw ? tr("点击要保留的牌（金色高亮），然后换牌") : (state.settled ? tr("最终手牌") : tr("手牌")) }),
             ctl.playerZone,
             box);
     }
@@ -551,13 +551,13 @@ gameRenderers.holdem = (ctl) => {
         el("div", { class: "d-flex align-items-center justify-content-between gap-2 flex-wrap" },
             el("p", { class: "game-desc text-secondary mb-0", text: ctl.game.description }),
             ruleButton(ctl.game)),
-        el("p", { class: "payout-list mb-0", text: "赔率：" + (ctl.game.payouts || []).map(([n, o]) => `${n} ${o}`).join(" · ") }),
+        el("p", { class: "payout-list mb-0", text: tr("赔率：") + (ctl.game.payouts || []).map(([n, o]) => `${n} ${o}`).join(" · ") }),
         el("div", { class: "bet-row mt-2" },
-            el("label", { class: "mb-0 me-2", text: "底注" }),
+            el("label", { class: "mb-0 me-2", text: tr("底注") }),
             ctl.bet = el("input", { type: "number", value: "100", min: ctl.game.min_bet, step: "10" }),
-            el("label", { class: "mb-0 ms-3 me-2", text: "三条边注" }),
+            el("label", { class: "mb-0 ms-3 me-2", text: tr("三条边注") }),
             ctl.trips = el("input", { type: "number", value: "0", min: "0", step: "10", style: "max-width:110px" }),
-            ctl.dealBtn = el("button", { class: "btn btn-warning ms-2", text: "🃏 发牌", onClick: doDeal })),
+            ctl.dealBtn = el("button", { class: "btn btn-warning ms-2", text: tr("🃏 发牌"), onClick: doDeal })),
         ctl.betHint = el("div", { class: "small text-secondary mt-1" }));
 
     updateHint();
@@ -585,21 +585,21 @@ gameRenderers.holdem = (ctl) => {
         const a = parseInt(ctl.bet.value, 10) || 0;
         const t = parseInt(ctl.trips.value, 10) || 0;
         ctl.betHint.textContent =
-            `开局扣 ${a * 2 + t}（底注 ${a} + 盲注 ${a}${t ? ` + 三条 ${t}` : ""}）` +
-            ` · 翻牌前下 4 倍则本局最多投入 ${a * 6 + t}`;
+            tr`开局扣 ${a * 2 + t}（底注 ${a} + 盲注 ${a}${t ? tr` + 三条 ${t}` : ""}）` +
+            tr` · 翻牌前下 4 倍则本局最多投入 ${a * 6 + t}`;
     }
 
     async function request(url, body) {
         const resp = await ctl.Api.post(url, body);
         await ctl.refreshStats();
-        if (!resp.ok) { ctl.showToast(resp.error || "操作失败", "error"); return null; }
+        if (!resp.ok) { ctl.showToast(resp.error || tr("操作失败"), "error"); return null; }
         return resp;
     }
 
     async function doDeal() {
         const bet = parseInt(ctl.bet.value, 10);
         const trips = parseInt(ctl.trips.value, 10) || 0;
-        if (!bet || bet <= 0) { ctl.showToast("请输入有效底注金额", "error"); return; }
+        if (!bet || bet <= 0) { ctl.showToast(tr("请输入有效底注金额"), "error"); return; }
         ctl.dealerZone.innerHTML = "";
         ctl.boardZone.innerHTML = "";
         ctl.playerZone.innerHTML = "";
@@ -619,16 +619,16 @@ gameRenderers.holdem = (ctl) => {
     }
 
     const STAGE_TEXT = {
-        preflop: "第 1 条街 · 翻牌前（还没有公共牌）",
-        flop: "第 2 条街 · 翻牌后（3 张公共牌）",
-        river: "第 3 条街 · 河牌后（5 张公共牌，最后机会）",
+        preflop: tr("第 1 条街 · 翻牌前（还没有公共牌）"),
+        flop: tr("第 2 条街 · 翻牌后（3 张公共牌）"),
+        river: tr("第 3 条街 · 河牌后（5 张公共牌，最后机会）"),
     };
 
     function betAreas(state) {
-        const bits = [`底注 ${state.ante}`, `盲注 ${state.blind}`];
-        if (state.trips) bits.push(`三条 ${state.trips}`);
-        if (state.play_bet) bits.push(`下注 ${state.play_bet}（${state.play_mult}×）`);
-        return bits.join(" · ") + ` ｜ 已投入 ${state.total_bet}`;
+        const bits = [tr`底注 ${state.ante}`, tr`盲注 ${state.blind}`];
+        if (state.trips) bits.push(tr`三条 ${state.trips}`);
+        if (state.play_bet) bits.push(tr`下注 ${state.play_bet}（${state.play_mult}×）`);
+        return bits.join(" · ") + tr` ｜ 已投入 ${state.total_bet}`;
     }
 
     function renderState(state) {
@@ -654,11 +654,11 @@ gameRenderers.holdem = (ctl) => {
         if (state.settled) {
             box.append(resultBanner(state));
             const bits = [];
-            if (state.player.name) bits.push(`你：${state.player.name}`);
-            if (state.dealer.name) bits.push(`庄家：${state.dealer.name}`);
-            if (state.qualified === false) bits.push("庄家不合格（底注退还）");
-            if (state.blind_label) bits.push(`盲注：${state.blind_label}`);
-            if (state.trips_label) bits.push(`三条：${state.trips_label}`);
+            if (state.player.name) bits.push(tr`你：${state.player.name}`);
+            if (state.dealer.name) bits.push(tr`庄家：${state.dealer.name}`);
+            if (state.qualified === false) bits.push(tr("庄家不合格（底注退还）"));
+            if (state.blind_label) bits.push(tr`盲注：${state.blind_label}`);
+            if (state.trips_label) bits.push(tr`三条：${state.trips_label}`);
             if (bits.length) box.append(el("div", { class: "small text-secondary mt-1", text: bits.join(" · ") }));
         } else {
             box.append(el("div", { class: "hand-label mt-2", text: STAGE_TEXT[state.stage] || "" }));
@@ -666,20 +666,20 @@ gameRenderers.holdem = (ctl) => {
             (state.bet_options || []).forEach((opt, i) => {
                 row.append(el("button", {
                     class: i === 0 ? "btn btn-warning" : "btn btn-outline-warning",
-                    text: `${opt.mult}× 下注（+${opt.amount}）`,
+                    text: tr`${opt.mult}× 下注（+${opt.amount}）`,
                     onClick: () => doAct("play", opt.mult),
                 }));
             });
             if (state.can_check) {
-                row.append(el("button", { class: "btn btn-outline-light", text: "过牌 Check", onClick: () => doAct("check") }));
+                row.append(el("button", { class: "btn btn-outline-light", text: tr("过牌 Check"), onClick: () => doAct("check") }));
             }
             if (state.can_fold) {
-                row.append(el("button", { class: "btn btn-outline-danger", text: "弃牌 Fold", onClick: () => doAct("fold") }));
+                row.append(el("button", { class: "btn btn-outline-danger", text: tr("弃牌 Fold"), onClick: () => doAct("fold") }));
             }
             box.append(row);
             if (state.can_check) {
                 box.append(el("div", { class: "small text-secondary mt-1",
-                    text: "过牌不花钱，但下一条街的下注倍数会变小——手牌够强就该早下重注。" }));
+                    text: tr("过牌不花钱，但下一条街的下注倍数会变小——手牌够强就该早下重注。") }));
             }
             if (state.events && state.events.length) {
                 box.append(el("div", { class: "bj-events", text: state.events.join(" · ") }));
@@ -687,17 +687,17 @@ gameRenderers.holdem = (ctl) => {
         }
 
         const dealerLabel = state.dealer.name
-            ? `庄家（${state.dealer.name}）`
-            : (state.settled ? "庄家（未摊牌）" : "庄家（暗牌）");
+            ? tr`庄家（${state.dealer.name}）`
+            : (state.settled ? tr("庄家（未摊牌）") : tr("庄家（暗牌）"));
         const n = state.board.cards.length;
-        const boardLabel = n === 0 ? "公共牌（翻牌前还没发）"
-            : n === 3 ? "公共牌 · 翻牌（3 张）" : "公共牌（5 张）";
+        const boardLabel = n === 0 ? tr("公共牌（翻牌前还没发）")
+            : n === 3 ? tr("公共牌 · 翻牌（3 张）") : tr("公共牌（5 张）");
 
         ctl.tableBox.innerHTML = "";
         ctl.tableBox.append(
             el("div", { class: "hand-label", text: dealerLabel }), ctl.dealerZone,
             el("div", { class: "hand-label", text: boardLabel }), ctl.boardZone,
-            el("div", { class: "hand-label", text: "你的底牌" + (state.player.name ? `（${state.player.name}）` : "") }), ctl.playerZone,
+            el("div", { class: "hand-label", text: tr("你的底牌") + (state.player.name ? `（${state.player.name}）` : "") }), ctl.playerZone,
             box);
     }
 
