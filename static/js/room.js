@@ -1,7 +1,15 @@
 /* 德州扑克多人对战与人机练习桌 */
 const ROOM_POLL_MS = 800;
 const ROOM_TICK_MS = 100;
-const ROOM_SEAT_POSITIONS = ["south", "southwest", "west", "north", "east", "southeast"];
+// Clockwise, starting at the player's position. Each size is balanced left to right.
+const ROOM_SEAT_LAYOUTS = [
+    ["south"],
+    ["south", "north"],
+    ["south", "northwest", "northeast"],
+    ["south", "west", "north", "east"],
+    ["south", "southwest", "northwest", "northeast", "southeast"],
+    ["south", "southwest", "northwest", "north", "northeast", "southeast"],
+];
 
 let roomCtl = null;
 let roomPollTimer = null;
@@ -34,7 +42,11 @@ async function leavePokerRoom() {
     const ctl = roomCtl;
     if (!ctl?.meta || ctl.busy) return;
     if (ctl.practice) {
-        await submitRoomRequest(ctl, "close");
+        const cash = ctl.meta.mode === "cash";
+        const st = await submitRoomRequest(ctl, "close");
+        if (cash && st && roomCtl === ctl) {
+            ctl.showToast(tr`已兑现 ${formatRoomChips(st.refunded)} 积分`, "info");
+        }
         return;
     }
     if (ctl.meta.me.seated) {
@@ -59,18 +71,26 @@ function buildRoomPanel(practice = false) {
 
     const phaseName = el("div", { class: "poker-stage", text: tr("连接中") });
     const turnLabel = el("div", { class: "poker-turn", role: "status" });
+    const latestMove = el("div", { class: "poker-latest-move", role: "status" });
+    const winnerBoard = el("div", { class: "poker-winner-board", role: "status", hidden: "" });
     const phaseCount = el("span", { class: "poker-turn-time", "aria-label": tr("剩余秒数") });
     const phaseFill = el("div", { class: "poker-clock-fill" });
     const clock = el("div", { class: "poker-clock", "aria-hidden": "true" }, phaseFill);
-    const seatNodes = ROOM_SEAT_POSITIONS.map((position) =>
-        el("div", { class: `poker-seat poker-seat-${position} poker-seat-empty`, text: tr("空位") }));
+    const seatNodes = ROOM_SEAT_LAYOUTS.at(-1).map(() => el("div", { class: "poker-seat" }));
+    const seatAmounts = seatNodes.map(() => el("strong"));
+    const seatTotals = seatAmounts.map((amount) => el("div", { class: "poker-seat-total", hidden: "" },
+        el("span", { class: "poker-chip-icon", "aria-hidden": "true" }),
+        el("span", { class: "poker-total-label", text: tr("本手投入") }), amount));
+    const seatSlots = seatNodes.map((node, i) =>
+        el("div", { class: "poker-seat-slot", hidden: "" }, node, seatTotals[i]));
     const boardSlots = Array.from({ length: 5 }, () => el("div", { class: "poker-board-slot" }));
     const boardZone = el("div", { class: "poker-community-cards", role: "group", "aria-label": tr("公共牌") }, ...boardSlots);
     const potBox = el("strong", { class: "poker-pot-value", text: "0" });
     const feltCenter = el("div", { class: "poker-center" },
         phaseName, el("div", { class: "poker-turn-row" }, turnLabel, phaseCount), clock,
-        boardZone, el("div", { class: "poker-pot" }, el("span", { text: tr("底池") }), potBox));
-    const seatsArea = el("div", { class: "poker-table", role: "group", "aria-label": tr("牌桌") }, ...seatNodes, feltCenter);
+        latestMove, winnerBoard, boardZone, el("div", { class: "poker-pot" }, el("span", { text: tr("底池") }), potBox));
+    const seatsArea = el("div", { class: "poker-table", "data-seats": "1", role: "group", "aria-label": tr("牌桌") },
+        ...seatSlots, feltCenter);
 
     const mineZone = el("div", { class: "cards poker-hole", "aria-label": tr("我的底牌") });
     const mineInfo = el("div", { class: "poker-own-meta" });
@@ -119,8 +139,8 @@ function buildRoomPanel(practice = false) {
 
     container.append(panel);
     Object.assign(ctl, {
-        metaLine, btnLeave, phaseName, turnLabel, phaseCount, phaseFill, clock,
-        seatNodes, boardSlots, potBox, mineZone, mineInfo, actionHint,
+        metaLine, btnLeave, phaseName, turnLabel, latestMove, winnerBoard, phaseCount, phaseFill, clock,
+        seatNodes, seatSlots, seatTotals, seatAmounts, boardSlots, potBox, mineZone, mineInfo, actionHint,
         buyinBox, buyinInput, buyinNote, btnSit, actionBar, btnFold, btnCheck,
         btnCall, btnRaise, btnAllin, amount, raiseLabel, raiseHint, resultArea, logArea, historyArea, seatsArea, records,
     });
@@ -142,24 +162,41 @@ function roomEndpoint(ctl) {
     return ctl.practice ? "/api/practice/holdem" : `/api/rooms/${ctl.rid}`;
 }
 
+const PRACTICE_MODES = {
+    practice: ["自由练习", "每席 100 个大盲，使用独立练习筹码。"],
+    cash: ["积分对局", "买入 100 个大盲。结束时返还未投入和无人跟注的筹码，已结算的盈亏计入积分。"],
+    ranked: ["排名赛", "免费参赛，淘汰后无法补筹码，每五手提升盲注。第一名 10,000 积分，第二名 5,000 积分。"],
+};
+
 function buildPracticeControls(ctl, panel) {
+    const modeNote = el("p", { class: "text-secondary mt-2 mb-0", text: tr(PRACTICE_MODES.practice[1]) });
+    const mode = el("select", { class: "form-select", onChange: (event) => {
+        modeNote.textContent = tr(PRACTICE_MODES[event.target.value][1]);
+        ctl.practiceBuyin.hidden = event.target.value !== "cash";
+    } }, ...Object.entries(PRACTICE_MODES).map(([value, [name]]) => el("option", { value, text: tr(name) })));
     const botCount = el("select", { class: "form-select form-select-sm" },
         ...[3, 4, 5].map((count) => el("option", { value: count, text: String(count) })));
     ctl.practiceStart = roomButton(tr("开练习桌"), "poker-primary",
-        () => submitRoomRequest(ctl, "start", { bots: Number(botCount.value) }));
+        () => submitRoomRequest(ctl, "start", { bots: Number(botCount.value), mode: mode.value }));
     ctl.practiceNext = roomButton(tr("开始下一手"), "poker-primary", () => submitRoomRequest(ctl, "next"));
     ctl.practiceNote = el("p", { class: "small text-secondary mb-0" });
+    ctl.standingsRows = el("ol", { class: "poker-standings-list" });
+    ctl.standings = el("details", { class: "poker-standings" },
+        el("summary", { text: tr("排名与筹码") }), ctl.standingsRows);
     ctl.practiceSetup = el("div", { class: "poker-practice-setup" },
-        el("p", { class: "text-secondary mb-2", text: tr("每席 100 个大盲。电脑筹码用完后将在下一手补足，练习筹码独立计账。") }),
         el("div", { class: "d-flex flex-wrap align-items-end gap-2" },
+            el("label", {}, el("span", { text: tr("对局模式") }), mode),
             el("label", { class: "small" }, el("span", { text: tr("电脑玩家数") }), botCount),
-            ctl.practiceStart));
+            ctl.practiceStart), modeNote);
+    ctl.practiceBuyin = el("p", { class: "small mt-2 mb-0", hidden: "" });
+    ctl.practiceSetup.append(ctl.practiceBuyin);
     ctl.hintPanel = el("section", { class: "poker-practice-hint", "aria-live": "polite" });
     ctl.btnLeave.textContent = tr("结束练习");
     panel.insertBefore(ctl.practiceSetup, ctl.seatsArea);
     panel.insertBefore(ctl.hintPanel, ctl.resultArea);
     ctl.practiceNextBar = el("div", {}, ctl.practiceNext, ctl.practiceNote);
     panel.insertBefore(ctl.practiceNextBar, ctl.records);
+    panel.insertBefore(ctl.standings, ctl.records);
     applyPokerState(ctl, { room: null });
 }
 
@@ -175,16 +212,41 @@ function applyPokerState(ctl, st) {
         return;
     }
     const room = st.room;
+    if (Number.isInteger(st.cash_buyin)) {
+        ctl.practiceBuyin.textContent = tr`本桌买入 ${formatRoomChips(st.cash_buyin)} 积分`;
+    }
+    if (typeof refreshStats === "function" && (
+        (Number.isInteger(room?.account_credits) && room.account_credits !== ctl.accountCredits)
+        || (!ctl.practiceReady && !room && typeof st.hint_access === "boolean")
+    )) refreshStats();
+    if (typeof st.hint_access === "boolean") ctl.practiceReady = true;
+    ctl.accountCredits = room?.account_credits;
     ctl.hintAccess = st.hint_access === true;
     ctl.practiceSetup.hidden = Boolean(room);
     ctl.btnLeave.hidden = !room;
+    ctl.btnLeave.textContent = tr(room?.mode === "cash" ? "兑现离桌" :
+        room?.mode === "ranked" ? "离开排名赛" : "结束练习");
     ctl.seatsArea.hidden = !room;
     ctl.resultArea.hidden = !room;
     ctl.records.hidden = !room;
     ctl.practiceNext.hidden = !room?.can_start_next;
-    ctl.practiceNote.hidden = !room?.busted;
+    ctl.practiceNote.hidden = !room?.busted && !room?.ranked?.finished;
     ctl.practiceNextBar.hidden = ctl.practiceNext.hidden && ctl.practiceNote.hidden;
-    if (room?.busted) ctl.practiceNote.textContent = tr("你的筹码已用完。结束练习后可重新开桌。");
+    if (room?.ranked?.finished) {
+        ctl.practiceNote.textContent = room.ranked.prize
+            ? tr`排名赛结束 · 第 ${room.ranked.rank} 名 · 已到账 ${formatRoomChips(room.ranked.prize)} 积分`
+            : tr`排名赛结束 · 第 ${room.ranked.rank} 名`;
+    } else if (room?.busted) {
+        ctl.practiceNote.textContent = tr("你的筹码已用完。结束练习后可重新开桌。");
+    }
+    ctl.standings.hidden = !room?.ranked;
+    const standingsKey = JSON.stringify(room?.ranked?.standings);
+    if (ctl.standingsKey !== standingsKey) {
+        ctl.standingsKey = standingsKey;
+        ctl.standingsRows.replaceChildren(...(room?.ranked?.standings ?? []).map((row) =>
+            el("li", {}, el("strong", { text: row.username }),
+                el("span", { text: row.rank ? tr`第 ${row.rank} 名` : tr`${formatRoomChips(row.stack)} 筹码` }))));
+    }
     if (room) {
         if (ctl.practiceId !== room.turn.split("-")[0]) {
             ctl.renderedHand = ctl.holeKey = ctl.recordKey = ctl.seatView = null;
@@ -292,19 +354,34 @@ function applyRoomState(ctl, st) {
         r.hand_no > 0 ? tr`第 ${r.hand_no} 手` : null,
         tr`盲注 ${r.small_blind} / ${r.big_blind}`,
         tr`${r.seats_taken} / ${r.max_seats || 6} 入座`,
-        ctl.practice ? tr("独立练习筹码") : tr`在线 ${r.online}`,
+        ctl.practice ? tr(PRACTICE_MODES[r.mode ?? "practice"][0]) : tr`在线 ${r.online}`,
+        r.mode === "cash" ? tr`当前可兑现 ${formatRoomChips(r.cashout)} 积分` : null,
+        r.ranked ? tr`剩余 ${r.ranked.remaining} 人` : null,
     ].filter(Boolean).join(" · ");
     ctl.phaseName.textContent = r.phase_name || r.phase;
-    const label = r.actor ? (r.me.is_actor ? tr("轮到你") : tr`轮到 ${r.actor}`)
-        : r.runout && r.phase !== "showdown" ? tr("全下发牌中")
-        : r.phase === "showdown" ? tr("本手结算")
+    const settled = r.phase === "showdown";
+    const result = settled && r.last_result?.hand_no === r.hand_no ? r.last_result : null;
+    const pots = result?.pots ?? [];
+    const mainWinners = new Set(pots[0]?.winners ?? []);
+    const sideWinners = new Set(pots.slice(1).flatMap((pot) => pot.winners));
+    const label = settled ? tr("本手结算")
+        : r.actor ? (r.me.is_actor ? tr("轮到你") : tr`轮到 ${r.actor}`)
+        : r.runout ? tr("全下发牌中")
         : r.seats_taken < 2 ? tr("至少 2 人入座后开局") : tr("即将开局");
     if (ctl.turnLabel.textContent !== label) ctl.turnLabel.textContent = label;
-    ctl.clock.hidden = !r.actor || ctl.practice;
-    ctl.phaseCount.hidden = !r.actor || ctl.practice;
+    if (ctl.latestMove) {
+        const move = settled ? null : r.last_move;
+        ctl.latestMove.hidden = !move;
+        const line = move ? `${move.username} · ${move.last_action}` : "";
+        if (ctl.latestMove.textContent !== line) ctl.latestMove.textContent = line;
+        ctl.latestMove.dataset.action = move?.action ?? "";
+    }
+    ctl.clock.hidden = settled || !r.actor || ctl.practice;
+    ctl.phaseCount.hidden = settled || !r.actor || ctl.practice;
     ctl.potBox.textContent = formatRoomChips(r.pot);
     tickRoomCountdown(ctl);
-    renderRoomSeats(ctl, r);
+    renderRoomWinners(ctl, mainWinners, sideWinners);
+    renderRoomSeats(ctl, r, result, mainWinners, sideWinners);
     renderBoard(ctl, r);
     renderRoomMine(ctl, r);
     renderActions(ctl, r);
@@ -315,44 +392,54 @@ function formatRoomChips(value) {
     return Number(value || 0).toLocaleString("zh-CN");
 }
 
-function renderRoomSeats(ctl, r) {
-    const result = r.last_result;
-    const revealed = r.phase === "showdown" && result?.showdown && result.hand_no === r.hand_no
-        ? (result.players || []) : [];
-    const view = JSON.stringify([r.me.seat, r.me.seated, r.max_seats, r.seats, revealed]);
+function renderRoomWinners(ctl, mainWinners, sideWinners) {
+    const rows = [
+        [mainWinners.size > 1 ? "主池平分" : "主池赢家", [...mainWinners]],
+        ["边池赢家", [...sideWinners]],
+    ].filter(([, names]) => names.length > 0);
+    const key = JSON.stringify(rows);
+    if (ctl.winnerView === key) return;
+    ctl.winnerView = key;
+    ctl.winnerBoard.hidden = !rows.length;
+    ctl.winnerBoard.replaceChildren(...rows.map(([label, names]) => el("div", { class: "poker-winner-row" },
+        el("span", { class: "poker-winner-label", text: tr(label) }),
+        el("strong", { text: names.join(" · ") }))));
+}
+
+function renderRoomSeats(ctl, r, result, mainWinners, sideWinners) {
+    const revealed = result?.showdown ? result.players : [];
+    const view = JSON.stringify([r.me.seat, r.me.seated, r.max_seats, r.seats, result]);
     if (ctl.seatView === view) return;
     ctl.seatView = view;
     const count = r.max_seats || 6;
-    const size = ctl.seatNodes.length;
     const start = r.me.seat ?? r.seats[0]?.seat ?? 0;
-    const offset = r.me.seated ? 0 : 3;
-    // 按座号保留顺时针次序，人数少时均匀分布，入座后固定自己的位置。
-    const positionAt = (i) => (offset + Math.round(i * size / count)) % size;
-    const positions = Array.from({ length: count }, (_, i) => positionAt(i));
     const players = r.seats.filter((seat) => !seat.empty).sort((a, b) =>
         (a.seat - start + count) % count - (b.seat - start + count) % count);
-    const byPosition = new Map(players.map((seat, i) =>
-        [positions[Math.round(i * count / players.length)], seat]));
-    const revealedBySeat = new Map(revealed.filter((player) => player.cards?.length)
+    const positions = ROOM_SEAT_LAYOUTS[Math.max(0, players.length - 1)];
+    ctl.seatsArea.setAttribute("data-seats", String(positions.length));
+    const revealedBySeat = new Map((revealed ?? []).filter((player) => player.cards?.length)
         .map((player) => [player.seat, player]));
     for (let i = 0; i < ctl.seatNodes.length; i++) {
-        const position = ROOM_SEAT_POSITIONS[i];
         const node = ctl.seatNodes[i];
-        const player = byPosition.get(i);
-        node.hidden = !positions.includes(i);
-        node.className = `poker-seat poker-seat-${position}`;
-        if (!player) {
-            node.className += " poker-seat-empty";
-            node.textContent = tr("空位");
-            continue;
-        }
+        const player = players[i];
+        const slot = ctl.seatSlots[i];
+        slot.hidden = !player;
+        ctl.seatTotals[i].hidden = !player;
+        if (!player) continue;
+        slot.className = `poker-seat-slot poker-seat-${positions[i]}`;
+        node.className = "poker-seat";
         node.innerHTML = "";
+        ctl.seatAmounts[i].textContent = formatRoomChips(player.invested);
         const mine = r.me.seated && player.seat === r.me.seat;
+        const winner = mainWinners.has(player.username) ? "主池赢家" :
+            sideWinners.has(player.username) ? "边池赢家" : null;
         if (mine) node.className += " poker-seat-mine";
-        if (player.is_actor) node.className += " poker-seat-actor";
-        if (player.folded) node.className += " poker-seat-folded";
+        if (player.is_actor && r.phase !== "showdown") node.className += " poker-seat-actor";
+        if (winner) node.className += " poker-seat-winner";
+        if (player.folded || (r.mode === "ranked" && !player.stack && !player.in_hand)) node.className += " poker-seat-folded";
         const markers = [player.is_dealer && tr("按钮位"), player.is_sb && tr("小盲"), player.is_bb && tr("大盲")].filter(Boolean);
-        const status = player.is_actor ? tr("当前行动") : player.leaving ? tr("离桌中") :
+        const status = r.mode === "ranked" && !player.stack && !player.in_hand ? tr("已淘汰") :
+            player.is_actor && r.phase !== "showdown" ? tr("当前行动") : player.leaving ? tr("离桌中") :
             player.folded ? tr("已弃牌") : player.all_in ? tr("全下") : !player.online ? tr("离线") :
             player.last_action || (player.in_hand ? tr("在局中") : tr("等待中"));
         const tags = [mine && tr("你"), ...markers].filter(Boolean);
@@ -360,6 +447,7 @@ function renderRoomSeats(ctl, r) {
         const holeCards = showdown?.username === player.username && !player.folded
             ? renderShowdownCards(showdown) : null;
         node.append(...[
+            winner ? el("div", { class: "poker-seat-win-label", text: tr(winner) }) : null,
             el("div", { class: "poker-seat-name", title: player.username, text: player.username }),
             el("div", { class: "poker-seat-chips", text: tr`筹码 ${formatRoomChips(player.stack)}` }),
             tags.length ? el("div", { class: "poker-seat-tags", text: tags.join(" · ") }) : null,
@@ -477,6 +565,7 @@ function roomRecordLines(area, lines) {
 }
 
 async function submitRoomRequest(ctl, endpoint, body) {
+    const mode = ctl.meta?.mode ?? body?.mode ?? "practice";
     ctl.busy = true;
     ctl.revision++;
     if (ctl.meta) renderActions(ctl, ctl.meta);
@@ -504,6 +593,7 @@ async function submitRoomRequest(ctl, endpoint, body) {
             ctl.practiceNext.disabled = false;
         }
     }
+    if (st && ctl.practice && mode !== "practice" && typeof refreshStats === "function") refreshStats();
     return st;
 }
 

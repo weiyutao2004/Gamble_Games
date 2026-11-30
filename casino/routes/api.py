@@ -58,6 +58,7 @@ from werkzeug.exceptions import BadRequest, RequestEntityTooLarge
 
 from ..games import get_game, drop_user_games, has_active_games
 from ..games.base import GameError
+from ..config import POKER_BIG_BLIND
 from ..store import initial_credits, players
 from .. import users as users_mod
 from .. import house as house_mod
@@ -67,7 +68,8 @@ from ..lending import (apply_loan, repay_loan, default_loan,
 from ..concurrency import state_lock, with_state_lock
 from ..tables import manager as table_manager, TableError
 from ..rooms import manager as room_manager, RoomError, now as room_now
-from ..poker_practice import PracticeTables, PracticeError
+from ..poker_practice import PRACTICE_BIG_BLINDS, PracticeTables, PracticeError
+from ..poker_wallet import WalletError
 
 bp = Blueprint("api", __name__)
 _auth_slot = BoundedSemaphore()
@@ -781,12 +783,18 @@ def practice_error(error):
     return jsonify({"ok": False, "error": str(error)}), error.status
 
 
+@bp.errorhandler(WalletError)
+def practice_wallet_error(error):
+    return jsonify({"ok": False, "error": str(error)}), 409
+
+
 @bp.get("/api/practice/holdem")
 def api_practice_room():
     user, owner = _practice_user()
-    with _practice_tables.table(owner) as table:
+    with _practice_tables.table(owner, user["username"]) as table:
         room = table.view(room_now()) if table else None
-    return jsonify({"ok": True, "room": room, "hint_access": user["research_access"]})
+    return jsonify({"ok": True, "room": room, "hint_access": user["research_access"],
+                    "cash_buyin": PRACTICE_BIG_BLINDS * POKER_BIG_BLIND})
 
 
 @bp.post("/api/practice/holdem/<command>")
@@ -794,10 +802,10 @@ def api_practice_command(command):
     user, owner = _practice_user()
     data = request.get_json(silent=True) or {}
     if command == "start":
-        room = _practice_tables.start(owner, user["username"], data.get("bots", 3))
+        room = _practice_tables.start(owner, user["username"], data.get("bots", 3), data.get("mode", "practice"))
     elif command == "close":
-        _practice_tables.close(owner, data.get("turn"))
-        room = None
+        refunded = _practice_tables.close(owner, data.get("turn"))
+        return jsonify({"ok": True, "room": None, "refunded": refunded, "hint_access": user["research_access"]})
     elif command in ("act", "advance", "next"):
         with _practice_tables.table(owner) as table:
             if table is None:
@@ -817,6 +825,7 @@ def api_practice_command(command):
                     table.advance(at)
             else:
                 table.next_hand(at)
+            table.sync_wallet()
             room = table.view(at)
     else:
         raise PracticeError("未知练习桌操作。", 404)

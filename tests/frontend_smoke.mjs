@@ -52,6 +52,7 @@ function makeNode(tag, nodeType = 1) {
         getAttribute(k) { return this.attrs[k]; },
         addEventListener(type, fn) { (this.listeners[type] ||= []).push(fn); },
         append(...kids) { for (const k of kids) this.children.push(k); },
+        replaceChildren(...kids) { this.children.splice(0, this.children.length, ...kids); },
         appendChild(k) { this.children.push(k); return k; },
         remove() {},
     };
@@ -464,8 +465,13 @@ await new Promise((resolve) => setImmediate(resolve));
 const rCtl = rApi.getRoomCtl();
 assert.ok(rCtl, "openPokerRoom 应建立房间控制器");
 assert.equal(rCtl.seatNodes.length, 6);
-assert.match(rCtl.seatNodes[0].className, /poker-seat-south poker-seat-mine/);
-assert.match(rCtl.seatNodes[3].className, /poker-seat-north poker-seat-actor/);
+assert.match(rCtl.seatSlots[0].className, /poker-seat-south/);
+assert.match(rCtl.seatSlots[1].className, /poker-seat-north/);
+assert.ok(rCtl.seatNodes[0].classList.contains("poker-seat-mine"));
+assert.ok(rCtl.seatNodes[1].classList.contains("poker-seat-actor"));
+assert.deepEqual(rCtl.seatSlots[0].children, [rCtl.seatNodes[0], rCtl.seatTotals[0]], "累计下注在座位框外");
+assert.equal(rCtl.seatAmounts[0].textContent, "80");
+assert.equal(rCtl.seatAmounts[1].textContent, "40");
 assert.equal(rCtl.turnLabel.textContent, "轮到 bob");
 assert.equal(rCtl.btnFold.disabled, true, "等待其他玩家时不能操作");
 const firstBoardCard = rCtl.boardSlots[0].children[0];
@@ -473,7 +479,35 @@ ROOM_STATE_STUB.room.pot = 160;
 rApi.applyRoomState(rCtl, ROOM_STATE_STUB);
 assert.equal(rCtl.potBox.textContent, "160", "公共牌不变时底池也要更新");
 assert.equal(rCtl.boardSlots[0].children[0], firstBoardCard, "轮询不重播发牌");
+ROOM_STATE_STUB.room.seats[1].street_bet = 0;
+ROOM_STATE_STUB.room.phase = "flop";
+rApi.applyRoomState(rCtl, ROOM_STATE_STUB);
+assert.ok(!rCtl.seatNodes[1].querySelector(".poker-seat-bet"));
+assert.equal(rCtl.seatAmounts[1].textContent, "40", "换街清空本街下注但保留累计投入");
 ok("openPokerRoom 建面板并轮询到房间状态");
+
+const expectedSeatPositions = {
+    4: ["south", "west", "north", "east"],
+    5: ["south", "southwest", "northwest", "northeast", "southeast"],
+    6: ["south", "southwest", "northwest", "north", "northeast", "southeast"],
+};
+for (const [size, positions] of Object.entries(expectedSeatPositions)) {
+    const state = structuredClone(ROOM_STATE_STUB);
+    state.room.me.seat = 4;
+    state.room.seats = Array.from({ length: Number(size) }, (_, index) => ({
+        ...state.room.seats[0], seat: index, username: `player${index}`,
+    }));
+    if (size === "4") state.room.seats[3].seat = 4; // 空号不会留在圆桌中
+    rApi.applyRoomState(rCtl, state);
+    assert.equal(rCtl.seatsArea.getAttribute("data-seats"), size);
+    assert.deepEqual(Array.from(rCtl.seatSlots).filter((slot) => !slot.hidden)
+        .map((slot) => slot.className.replace("poker-seat-slot poker-seat-", "")), positions);
+    assert.equal(rCtl.seatNodes[0].querySelector(".poker-seat-name").textContent,
+        size === "4" ? "player3" : "player4");
+    assert.equal(rCtl.seatNodes[1].querySelector(".poker-seat-name").textContent, size === "6" ? "player5" : "player0");
+}
+ok("按人数对称排座，自己的座位固定在下方并保留轮转顺序");
+
 
 // 模拟「未入座」与「轮到我行动」两种视角的按钮置灰逻辑
 ROOM_STATE_STUB.room.me.seated = false;
@@ -516,21 +550,33 @@ ROOM_STATE_STUB.room.last_result = {
     hand_no: 3,
     showdown: true,
     summary: "第 3 手 · 底池 160",
-    pots: [{ amount: 160, winners: ["alice"] }],
+    pots: [{ amount: 120, winners: ["alice", "bob"] }, { amount: 40, winners: ["bob"] }],
     players: [
-        { seat: 0, username: "alice", invested: 80, returned: 160, net: 80, cards: ["A♠", "K♦"], hand: "一对" },
-        { seat: 1, username: "bob", invested: 80, returned: 0, net: -80, cards: ["2♣", "3♦"], hand: "高牌" },
+        { seat: 0, username: "alice", invested: 60, returned: 60, net: 0, cards: ["A♠", "K♦"], hand: "同花顺" },
+        { seat: 1, username: "bob", invested: 100, returned: 100, net: 0, cards: ["2♣", "3♦"], hand: "同花顺" },
     ],
 };
 rApi.applyRoomState(rCtl, ROOM_STATE_STUB);
-assert.match(rCtl.resultArea.children[1].textContent, /alice.*投入 80.*收回 160/);
-const exposed = rCtl.seatNodes[3].querySelector(".poker-seat-reveal");
+assert.match(rCtl.resultArea.children[1].textContent, /alice.*投入 60.*收回 60/);
+assert.ok(rCtl.seatNodes[0].classList.contains("poker-seat-winner"), "零净收益的主池平分者也应高亮");
+assert.ok(rCtl.seatNodes[1].classList.contains("poker-seat-winner"));
+assert.match(rCtl.winnerBoard.children[0].text, /主池平分.*alice.*bob/);
+assert.match(rCtl.winnerBoard.children[1].text, /边池赢家.*bob/);
+const exposed = rCtl.seatNodes[1].querySelector(".poker-seat-reveal");
 assert.deepEqual([...exposed.children].map((card) => card.textContent), ["2♣", "3♦"]);
+ROOM_STATE_STUB.room.last_result.showdown = false;
+ROOM_STATE_STUB.room.last_result.pots = [{ amount: 160, winners: ["bob"] }];
+rApi.applyRoomState(rCtl, ROOM_STATE_STUB);
+assert.ok(rCtl.seatNodes[1].classList.contains("poker-seat-winner"), "弃牌直接收池也应高亮");
+assert.ok(!rCtl.seatNodes[0].classList.contains("poker-seat-winner"));
+assert.ok(!rCtl.seatNodes[1].querySelector(".poker-seat-reveal"), "弃牌收池不亮底牌");
 ROOM_STATE_STUB.room.hand_no = 4;
 ROOM_STATE_STUB.room.phase = "preflop";
 rApi.applyRoomState(rCtl, ROOM_STATE_STUB);
-assert.ok(!rCtl.seatNodes[3].querySelector(".poker-seat-reveal"), "下一手不显示上一手亮出的底牌");
-ok("摊牌显示玩家账目和两张底牌，进入下一手后收牌");
+assert.ok(!rCtl.seatNodes[1].querySelector(".poker-seat-reveal"), "下一手不显示上一手亮出的底牌");
+assert.ok(!rCtl.seatNodes[1].classList.contains("poker-seat-winner"), "下一手清掉上一手赢家高亮");
+assert.ok(rCtl.winnerBoard.hidden);
+ok("座位外显示累计投入，结算区高亮主池平分与边池赢家，并在下一手清除");
 
 console.log("\n✅ 前端冒烟测试通过：static/js/admin.js + static/js/table.js + static/js/room.js");
 

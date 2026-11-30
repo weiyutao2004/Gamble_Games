@@ -69,6 +69,7 @@ class Player:
         self.credits = credits
         self.stats = _zero_stats()          # 全游戏汇总
         self.by_game = {}                   # game_id -> 统计子表
+        self.holdem_wallet = None
 
     # ---------------- 积分流水 ----------------
     def deduct(self, amount: int) -> bool:
@@ -117,7 +118,10 @@ class Player:
 
     def save(self):
         """落盘该玩家存档（委托 PlayerStore 的原子写）。"""
-        _atomic_write(_player_file(self.pid), json.dumps(self.to_dict(), ensure_ascii=False, indent=2))
+        data = self.to_dict()
+        if self.holdem_wallet is not None:
+            data["holdem_wallet"] = self.holdem_wallet
+        _atomic_write(_player_file(self.pid), json.dumps(data, ensure_ascii=False, indent=2))
 
     def reset(self, credits: int | None = None):
         """重置为初始状态。
@@ -127,6 +131,7 @@ class Player:
         self.credits = initial_credits(self.pid) if credits is None else int(credits)
         self.stats = _zero_stats()
         self.by_game = {}
+        self.holdem_wallet = None
 
 
 def _decorate(table: dict) -> dict:
@@ -215,11 +220,14 @@ class PlayerStore:
         p.stats = _sanitize_stats(data)
         by_game = data.get("by_game")
         p.by_game = {gid: _sanitize_stats(table) for gid, table in by_game.items()} if isinstance(by_game, dict) else {}
+        wallet = data.get("holdem_wallet")
+        if isinstance(wallet, dict):
+            p.holdem_wallet = wallet
         return p
 
     # ---------------- 写入 ----------------
     def save(self, player: Player):
-        _atomic_write(_player_file(player.pid), json.dumps(player.to_dict(), ensure_ascii=False, indent=2))
+        player.save()
 
     # ---------------- 重置 ----------------
     def reset(self, player: Player, credits: int | None = None) -> Player:

@@ -388,6 +388,7 @@ class PokerRoom:
                 hand["last_raise"] = raise_size
         hand["acted"].add(idx)
         hand["acted_at"][idx] = seat.street_bet
+        hand["last_move"] = {"username": seat.username, "action": action, "last_action": seat.last_action}
 
     def _can_raise(self, idx, top):
         """Short all-ins reopen betting only when their combined increase is a full raise."""
@@ -893,6 +894,7 @@ class PokerRoom:
                       for i, s in enumerate(self.seats) if s is not None],
             "me": self._me(idx),
             "log": list(self.log[-20:]),
+            "last_move": hand.get("last_move") if hand else None,
             "last_result": self.last_result,
             "history": list(self.history[:config.POKER_HISTORY_LIMIT]),
             "rules": ROOM_RULES,

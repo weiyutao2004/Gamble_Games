@@ -32,6 +32,7 @@ class Decision:
     min_raise_to: int
     max_raise_to: int
     can_raise: bool
+    big_blind: int = 40
 
 
 _DECK = tuple(Card(rank, suit) for rank in RANKS for suit in SUITS)
@@ -212,7 +213,7 @@ def _respond(seat, wager_to, pot, strength, draw):
     cost = min(seat.stack, max(0, wager_to - seat.street_bet))
     odds = cost / (pot + cost)
     # These parameters define a simplified population model, not a fitted player model.
-    cutoff = .24 + .95 * odds + .12 * (cost / seat.stack)
+    cutoff = .28 + .82 * odds + .12 * (cost / seat.stack) - .06 * seat.aggression
     return strength + (draw - .5) * .32 >= cutoff
 
 
@@ -252,6 +253,31 @@ def _bet_value(view, actor, opponents, target, pot, samples, equity):
     return total / weights
 
 
+def _raise_targets(view, actor, opponents, pot):
+    top = actor.street_bet + view.to_call
+    effective = min(view.max_raise_to, max(seat.street_bet + seat.stack for seat in opponents))
+    candidates = []
+    if not view.board:
+        if _starting_strength(tuple(_CARDS[card] for card in view.hole)) >= (.55 if top <= view.big_blind else .68):
+            # Open around 2.5–3 BB; size reraises from the previous wager.
+            candidates = [top * 5 // 2, top * 3]
+        shove_depth = 12 * view.big_blind
+    else:
+        candidates = [top + (pot + view.to_call) // 2, top + (pot + view.to_call) * 3 // 4]
+        shove_depth = max(10 * view.big_blind, pot + view.to_call)
+    # Effective stack considers live opponents who can call. Leave oversized
+    # bets out of the model instead of relying on its uncertain fold estimate.
+    targets = set()
+    for candidate in candidates:
+        target = min(effective, max(view.min_raise_to, candidate))
+        if view.min_raise_to <= target < effective:
+            targets.add(target)
+    if effective - actor.street_bet <= shove_depth and effective >= view.min_raise_to and (
+            view.board or candidates):
+        targets.add(effective)
+    return sorted(targets)
+
+
 def choose_action(view, seed, count=BOT_SAMPLES):
     samples = list(_samples(view, seed, count, view.can_raise))
     actor = next(seat for seat in view.seats if seat.number == view.actor)
@@ -260,13 +286,12 @@ def choose_action(view, seed, count=BOT_SAMPLES):
                (("fold", None), 0.0)]
     if view.can_raise:
         pot = sum(seat.invested for seat in view.seats)
-        top = actor.street_bet + view.to_call
-        target_sizes = {max(view.min_raise_to, top + (pot + view.to_call) // divisor)
-                        for divisor in (2, 1)}
-        targets = sorted({min(view.max_raise_to, size) for size in target_sizes} | {view.max_raise_to})
         opponents = [seat for offset in range(1, view.seats_total)
                      for seat in view.seats if seat.live and seat.number == (actor.number + offset) % view.seats_total]
+        targets = _raise_targets(view, actor, [seat for seat in opponents if seat.stack], pot)
         for target in targets:
             value = _bet_value(view, actor, opponents, target, pot, samples, passive["showdown_equity"])
-            choices.append((("raise", target), value))
+            commitment = target - actor.street_bet - view.to_call
+            model_margin = max(view.big_blind / 8, commitment * (.05 if not view.board else .035))
+            choices.append((("raise", target), value - model_margin))
     return max(choices, key=lambda choice: choice[1])[0]

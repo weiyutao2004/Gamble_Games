@@ -165,7 +165,7 @@ def test_short_all_in_does_not_reopen_raising_for_prior_actors():
         table.act("CPU 3", "raise", 240, 0)
 
 
-def test_practice_prunes_expired_tables_without_advancing_them():
+def test_practice_prunes_expired_tables_without_advancing_them(two_clients):
     tables = PracticeTables()
     old = tables.start("old", "alice", 3)
     tables.tables["old"].last_used = monotonic() - 50 * 60
@@ -181,3 +181,101 @@ def test_optimized_score_matches_settlement_evaluator():
         for _ in range(100):
             cards = rng.sample(_DECK, size)
             assert _showdown_score(cards) == best_hand(cards)[0]
+
+
+def test_deep_preflop_uses_normal_sizes_even_with_premium_cards():
+    from casino.poker_strategy import _raise_targets
+
+    table = PracticeRoom("alice", 5, 0, seed=12)
+    actor = table.hand["actor"]
+    cards = [card for card in _DECK if card.rank == "A"][:2]
+    table.seats[actor].hole = cards
+    view = table.decision(actor)
+    seat = view.seats[actor]
+    others = [other for other in view.seats if other.number != actor and other.stack]
+    assert _raise_targets(view, seat, others, table.pot_size()) == [100, 120]
+    for seed in range(12):
+        move, amount = choose_action(view, seed, 100)
+        assert move in ("call", "raise")
+        assert amount in (None, 100, 120)
+
+    table.seats[actor].stack = 400
+    view = table.decision(actor)
+    assert view.max_raise_to in _raise_targets(view, view.seats[actor], others, table.pot_size())
+
+
+def test_cash_table_settles_only_covered_chips_and_closes_once(client, monkeypatch):
+    monkeypatch.setattr("casino.poker_strategy.choose_action", lambda view, _: ("call", None))
+    view = _human_turn(client, _view(client, "start", bots=3, mode="cash"))
+    assert view["room"]["mode"] == "cash"
+    assert client.get("/api/stats").json["player"]["credits"] == 6000
+    room = _view(client, "act", turn=view["room"]["turn"], action="raise", amount=120)["room"]
+    assert room["me"]["stack"] == 3880
+    assert room["last_move"]["action"] == "raise"
+    assert room["cashout"] == 3960
+    turn = room["turn"]
+    assert _view(client, "close", turn=turn)["room"] is None
+    assert _view(client, "close", turn=turn)["room"] is None
+    stats = client.get("/api/stats").json["player"]
+    assert stats["credits"] == 9960 and stats["by_game"]["holdem-practice-cash"]["net"] == -40
+
+
+def test_cash_table_balance_recovers_from_persisted_checkpoint(client, monkeypatch):
+    from casino.store import players
+
+    monkeypatch.setattr("casino.poker_strategy.choose_action", lambda view, _: ("call", None))
+    view = _human_turn(client, _view(client, "start", mode="cash"))
+    room = _view(client, "act", turn=view["room"]["turn"], action="call")["room"]
+    assert room["cashout"] == 3960
+    players.reset_for_testing()
+    monkeypatch.setattr(api, "_practice_tables", PracticeTables())
+    assert _view(client)["room"] is None
+    assert _view(client)["room"] is None
+    assert client.get("/api/stats").json["player"]["credits"] == 9960
+
+
+@pytest.mark.parametrize(("player_wins", "rank", "prize"), [(True, 1, 10000), (False, 2, 5000)])
+def test_ranked_elimination_pays_once(client, player_wins, rank, prize):
+    from casino.cards import Card
+
+    room = _view(client, "start", mode="ranked")["room"]
+    assert client.get("/api/stats").json["player"]["credits"] == 10000
+    table = next(iter(api._practice_tables.tables.values()))
+    table.rank_order = {2: 4, 3: 3}
+    for i, seat in enumerate(table.seats):
+        seat.stack = 0
+        seat.street_bet = 0
+        seat.invested = table.starting_stack * 2 if i < 2 else 0
+        if i >= 2:
+            seat.hole = []
+        else:
+            rank_name = "A" if (i == 0) == player_wins else "K"
+            seat.hole = [Card(rank_name, "♠"), Card(rank_name, "♥")]
+    table.hand["pot"] = table.starting_stack * 4
+    table.hand["board"] = [Card(rank_name, suit) for rank_name, suit in
+                          (("2", "♣"), ("4", "♦"), ("6", "♥"), ("8", "♠"), ("J", "♣"))]
+    table.hand["runout"] = True
+    table.hand["actor"] = None
+    table.deadline = 0
+
+    result = _view(client, "advance", turn=room["turn"])["room"]
+    assert result["ranked"]["finished"]
+    assert result["ranked"]["rank"] == rank
+    assert result["ranked"]["prize"] == prize
+    assert not result["can_start_next"]
+    assert client.get("/api/stats").json["player"]["credits"] == 10000 + prize
+    _view(client)
+    _view(client, "close", turn=result["turn"])
+    assert client.get("/api/stats").json["player"]["credits"] == 10000 + prize
+
+
+def test_ranked_early_exit_and_admin_balance_reset(client, admin_client):
+    room = _view(client, "start", mode="ranked")["room"]
+    _view(client, "close", turn=room["turn"])
+    assert client.get("/api/stats").json["player"]["credits"] == 10000
+
+    room = _view(client, "start", mode="cash")["room"]
+    assert admin_client.post("/api/admin/users/alice/reset").status_code == 200
+    assert _view(client)["room"] is None
+    _view(client, "close", turn=room["turn"])
+    assert client.get("/api/stats").json["player"]["credits"] == 10000
