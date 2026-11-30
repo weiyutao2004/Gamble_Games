@@ -707,3 +707,20 @@ body {
     .stats-bar { grid-template-columns: repeat(3, minmax(0, 1fr)); }
     .casino-navbar .navbar-brand small { display: block; }
 }
+
+.poker-room [hidden] { display: none !important; }
+.poker-practice-setup, .poker-practice-hint {
+    padding: .9rem;
+    border: 1px solid #3b5260;
+    border-radius: .6rem;
+    background: #14272b;
+}
+.poker-practice-setup label { min-width: 8rem; }
+.poker-hint-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(8rem, 100%), 1fr));
+    gap: .4rem .8rem;
+    margin: 0 0 .5rem;
+}
+.poker-hint-grid dt { color: #b9d4d1; font-size: .8rem; }
+.poker-hint-grid dd { margin: 0; font-size: 1.15rem; font-variant-numeric: tabular-nums; }

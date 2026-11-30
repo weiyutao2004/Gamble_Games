@@ -66,11 +66,13 @@ from ..lending import (apply_loan, repay_loan, default_loan,
                        inject_credits, repay_injection, credit_manager)
 from ..concurrency import state_lock, with_state_lock
 from ..tables import manager as table_manager, TableError
-from ..rooms import manager as room_manager, RoomError
+from ..rooms import manager as room_manager, RoomError, now as room_now
+from ..poker_practice import PracticeTables, PracticeError
 
 bp = Blueprint("api", __name__)
 _auth_slot = BoundedSemaphore()
 _research_slot = BoundedSemaphore()
+_practice_tables = PracticeTables()
 _auth_lock = Lock()
 _auth_hits = {}
 _auth_window_end = 0.0
@@ -765,6 +767,81 @@ def api_room_act(rid):
     return jsonify({"player": player_brief(current_player()), **view})
 
 
+def _practice_user():
+    with state_lock:
+        username = session_username()
+        user = users_mod.get_user(username)
+        if user is None:
+            raise PracticeError("请先登录", 401)
+        return user, (username.lower(), session["account"])
+
+
+@bp.errorhandler(PracticeError)
+def practice_error(error):
+    return jsonify({"ok": False, "error": str(error)}), error.status
+
+
+@bp.get("/api/practice/holdem")
+def api_practice_room():
+    user, owner = _practice_user()
+    with _practice_tables.table(owner) as table:
+        room = table.view(room_now()) if table else None
+    return jsonify({"ok": True, "room": room, "hint_access": user["research_access"]})
+
+
+@bp.post("/api/practice/holdem/<command>")
+def api_practice_command(command):
+    user, owner = _practice_user()
+    data = request.get_json(silent=True) or {}
+    if command == "start":
+        room = _practice_tables.start(owner, user["username"], data.get("bots", 3))
+    elif command == "close":
+        _practice_tables.close(owner, data.get("turn"))
+        room = None
+    elif command in ("act", "advance", "next"):
+        with _practice_tables.table(owner) as table:
+            if table is None:
+                raise PracticeError("请先开一张练习桌。", 409)
+            table.verify_turn(data.get("turn"))
+            at = room_now()
+            if command == "act":
+                try:
+                    table.act(user["username"], data.get("action"), data.get("amount"), at)
+                except RoomError as exc:
+                    raise PracticeError(str(exc)) from exc
+            elif command == "advance":
+                if table.bot_turn:
+                    with _practice_tables.calculation():
+                        table.advance(at)
+                else:
+                    table.advance(at)
+            else:
+                table.next_hand(at)
+            room = table.view(at)
+    else:
+        raise PracticeError("未知练习桌操作。", 404)
+    return jsonify({"ok": True, "room": room, "hint_access": user["research_access"]})
+
+
+@bp.get("/api/practice/holdem/hint")
+def api_practice_hint():
+    denied = _research_access_error()
+    if denied:
+        return denied
+    _, owner = _practice_user()
+    turn = request.args.get("turn")
+    with _practice_tables.table(owner) as table:
+        if table is None:
+            raise PracticeError("请先开一张练习桌。", 409)
+        table.verify_turn(turn)
+        if table.hint_cache is None:
+            with _practice_tables.calculation():
+                hint = table.hint()
+        else:
+            hint = table.hint()
+    return _research_access_error() or jsonify({"ok": True, "turn": turn, "hint": hint})
+
+
 # ---------------------------------------------------------------------------
 # 管理员：玩家管理（列表 / 提权降级 / 重置 / 删存档 / 删账号）
 # 超级管理员：额外拥有「注资」（赌场出资、必须归还）以及赌场账户汇总信息
@@ -1085,7 +1162,7 @@ def _research_access_error():
         if user is None:
             return jsonify({"ok": False, "error": "请先登录", "auth": False}), 401
         if not user["research_access"]:
-            return jsonify({"ok": False, "error": "没有概率研究访问权限"}), 403
+            return jsonify({"ok": False, "error": "没有概率研究访问权限", "code": 403}), 403
     return None
 
 

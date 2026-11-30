@@ -192,6 +192,7 @@ class PokerRoom:
         self.name = config.POKER_ROOM_NAME
         self.small_blind = config.POKER_SMALL_BLIND
         self.big_blind = config.POKER_BIG_BLIND
+        self.rake_percent = config.POKER_RAKE_PERCENT
         self.seats = [None] * config.POKER_MAX_SEATS
         self.dealer_seat = -1
         self.hand_no = 0
@@ -363,6 +364,8 @@ class PokerRoom:
             self._log(f"{seat.username} 跟注 {paid}" + ("（全下）" if seat.all_in else ""))
         elif action in ("bet", "raise"):
             target = self._parse_target(seat, amount)
+            if not self._can_raise(idx, top):
+                raise RoomError("当前不能再加注")
             raise_size = target - top
             is_shove = target == seat.street_bet + seat.stack
             if raise_size < hand["last_raise"] and not is_shove:
@@ -375,6 +378,8 @@ class PokerRoom:
                 hand["last_raise"] = raise_size      # 只有"足额加注"才抬高最小加注幅度
         else:                                        # allin：短码全下可以不足最小加注
             target = seat.street_bet + seat.stack
+            if target > top and not self._can_raise(idx, top):
+                raise RoomError("当前不能再加注")
             raise_size = target - top
             paid = seat.put(seat.stack)
             seat.last_action = f"全下 {paid}"
@@ -382,6 +387,14 @@ class PokerRoom:
             if raise_size >= hand["last_raise"]:
                 hand["last_raise"] = raise_size
         hand["acted"].add(idx)
+        hand["acted_at"][idx] = seat.street_bet
+
+    def _can_raise(self, idx, top):
+        """Short all-ins reopen betting only when their combined increase is a full raise."""
+        prior = self.hand["acted_at"].get(idx, 0)
+        return ((prior == 0 or top - prior >= self.hand["last_raise"])
+                and any(i != idx and seat is not None and seat.can_act()
+                        for i, seat in enumerate(self.seats)))
 
     def _parse_target(self, seat, amount) -> int:
         """把"要加到的总投入"解析成整数并做范围校验。"""
@@ -451,6 +464,8 @@ class PokerRoom:
         if not actors:
             return True
         top = max(self.seats[i].street_bet for i in alive)
+        if len(actors) == 1:
+            return self.seats[actors[0]].street_bet == top
         for idx in actors:
             if idx not in hand["acted"]:
                 return False
@@ -463,10 +478,12 @@ class PokerRoom:
         if from_idx is None:
             return None
         n = len(self.seats)
+        top = self._top_bet()
         for step in range(1, n + 1):
             idx = (from_idx + step) % n
             seat = self.seats[idx]
-            if seat is not None and seat.can_act():
+            if (seat is not None and seat.can_act()
+                    and (idx not in self.hand["acted"] or seat.street_bet < top)):
                 return idx
         return None
 
@@ -485,7 +502,7 @@ class PokerRoom:
         top = ordered[0]
         second = ordered[1] if len(ordered) > 1 else 0
         for _, seat in bets:
-            if len(bets) > 1 and seat.street_bet == top and top > second:
+            if seat.street_bet == top and top > second:
                 refund = top - second
                 seat.stack += refund
                 seat.invested -= refund
@@ -506,6 +523,7 @@ class PokerRoom:
         cards = hand["deck"].draw(3 if phase == "flop" else 1)
         hand["board"].extend(cards)
         hand["acted"] = set()
+        hand["acted_at"] = {}
         hand["last_raise"] = self.big_blind
         for seat in self.seats:
             if seat is not None:
@@ -580,6 +598,7 @@ class PokerRoom:
             "pot": 0,
             "actor": None,
             "acted": set(),
+            "acted_at": {},
             "last_raise": self.big_blind,
             "runout": False,
         }
@@ -644,7 +663,7 @@ class PokerRoom:
                 best = max(scored[name][0] for name in eligible)
                 winners = [name for name in eligible if scored[name][0] == best]
             # 抽水默认为 0：玩家之间严格零和。开启后这块钱通过下面的账本镜像归赌场。
-            rake = (amount * config.POKER_RAKE_PERCENT) // 100 if config.POKER_RAKE_PERCENT else 0
+            rake = amount * self.rake_percent // 100
             share, extra = divmod(amount - rake, len(winners))
             for name in winners:
                 payouts[name] = payouts.get(name, 0) + share
@@ -662,10 +681,7 @@ class PokerRoom:
             if seat is None or not seat.hole:
                 continue                    # 本手没参与的座位不记统计
             returned = payouts.get(seat.username, 0)
-            player = players.get(seat.username)
-            player.record_result(self.rid, seat.invested, returned)
-            house_mod.post_player_result(returned - seat.invested)
-            player.save()
+            self._record_result(seat, returned)
             five = scored.get(seat.username, (None, None))[1]
             records.append({
                 "seat": idx,
@@ -702,6 +718,12 @@ class PokerRoom:
         self._log(summary)
         self.phase = "showdown"
         self.deadline = at + config.POKER_SHOWDOWN_SECONDS
+
+    def _record_result(self, seat, returned):
+        player = players.get(seat.username)
+        player.record_result(self.rid, seat.invested, returned)
+        house_mod.post_player_result(returned - seat.invested)
+        player.save()
 
     def _finish_hand(self, at: float) -> None:
         """一手结束：兑现离桌者筹码 -> 复位座位 -> 准备下一手。"""
@@ -808,7 +830,8 @@ class PokerRoom:
         to_call = max(0, top - seat.street_bet) if can_act else 0
         max_to = seat.street_bet + seat.stack
         last_raise = hand["last_raise"] if hand else self.big_blind
-        min_to = min(top + last_raise, max_to) if (can_act and max_to > top) else 0
+        can_raise = can_act and max_to > top and self._can_raise(idx, top)
+        min_to = min(top + last_raise, max_to) if can_raise else 0
         return {
             "seated": True,
             "seat": idx,
@@ -826,11 +849,11 @@ class PokerRoom:
             "to_call": to_call,
             "can_check": can_act and to_call == 0,
             "can_call": can_act and to_call > 0,
-            "can_raise": can_act and max_to > top,
-            "can_all_in": can_act and seat.stack > 0,
+            "can_raise": can_raise,
+            "can_all_in": can_act and (can_raise or max_to <= top),
             "min_raise_to": min_to,
             "max_raise_to": max_to,
-            "short_all_in": can_act and max_to > top and max_to < top + last_raise,
+            "short_all_in": can_raise and max_to < top + last_raise,
         }
 
     def state(self, username=None, at=None) -> dict:

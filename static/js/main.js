@@ -168,9 +168,11 @@ function buildMenu(researchAccess) {
     }
     // 德州扑克多人对战房间入口（玩家互相对赌：底池 / 行动顺序 / 边池 / 摊牌）
     if (typeof openPokerRoom === "function") {
-        menu.append(el("p", { class: "text-secondary small mb-1 mt-2 px-2", text: tr("♠ 德州扑克（玩家对赌）") }));
+        menu.append(el("p", { class: "text-secondary small mb-1 mt-2 px-2", text: tr("♠ 德州扑克牌桌") }));
         menu.append(
-            el("button", { class: "menu-item", type: "button", "data-gid": "poker-room", text: tr("♠ 德州扑克 · 多人对战"), onClick: () => openPokerRoom() })
+            el("button", { class: "menu-item", type: "button", "data-gid": "poker-room", text: tr("♠ 德州扑克 · 多人对战"), onClick: () => openPokerRoom() }),
+            el("button", { class: "menu-item", type: "button", "data-gid": "poker-practice",
+                text: tr("♠ 德州扑克 · 人机练习桌"), onClick: () => openPokerRoom(true) })
         );
     }
     // 研究入口（非游戏，独立面板）
