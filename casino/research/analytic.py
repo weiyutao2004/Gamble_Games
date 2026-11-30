@@ -32,7 +32,7 @@ def roulette_bets():
 
 
 def house_edge_roulette():
-    """欧式轮盘整体庄家优势（对任意下注项恒定，除押 0 之外）。"""
+    """欧式轮盘整体庄家优势（对表中各下注项恒定，包括押 0）。"""
     table = roulette_bets()
     # 用标准 1:1 项展示统一结果
     label, p, mult, ev = table[1]
@@ -43,7 +43,7 @@ def house_edge_roulette():
         "ev": round(ev, 6),
         "house_edge": round(edge, 6),
         "house_edge_pct": f"{edge * 100:.2f}%",
-        "note": "欧式单 0 轮盘，除押 0 外各类下注项目的庄家优势相同。",
+        "note": "欧式单 0 轮盘，表中各类下注项目的庄家优势相同，包括单押 0。",
     }
 
 
@@ -125,13 +125,13 @@ def baccarat_bets():
     """
     bets = [
         # (label, p_win, p_tie, mult, note)
-        ("闲 (Player)", 0.4462, 0.0952, 1.00, "1:1"),
-        ("庄 (Banker)", 0.4586, 0.0952, 0.95, "0.95:1（抽水5%）"),
-        ("和 (Tie)", 0.0952, 0.0000, 8.00, "8:1"),
+        ("闲 (Player)", 0.4462466093, 0.0951559680, 1.00, "1:1"),
+        ("庄 (Banker)", 0.4585974226, 0.0951559680, 0.95, "0.95:1（抽水5%）"),
+        ("和 (Tie)", 0.0951559680, 0.0, 8.00, "8:1"),
     ]
     out = []
     for label, p_win, p_tie, mult, note in bets:
-        p_lose = round(1 - p_win - p_tie, 4)
+        p_lose = 1 - p_win - p_tie
         ev = p_win * mult - p_lose
         out.append({
             "label": label,
@@ -197,19 +197,20 @@ def gamblers_ruin_probs(wealth, goal, p, payout=1.0, q=None):
 # ============================================================
 # 凯利公式 (Kelly Criterion)
 # ============================================================
-def kelly_fraction(p, payout):
-    """凯利：使长期资金增长率最大化的单笔下注比例（资金占比）。
+def full_fraction(win, push, payout):
+    """Kelly fraction conditional on the rounds that change bankroll."""
+    loss = 1 - (win + push)
+    decisive = win + loss
+    return max(0.0, (win - loss / payout) / decisive) if decisive else 0.0
 
-        f* = p - q / b   （b = 净赔率，赢时每 1 单位押注净赚 b）
-    - f* <= 0：无优势，不应参与；
-    - 超过满凯利 f* 时长期增长率转负，越赌越趋向破产；
-    - 超过 2*f* 长期增长率恒为负，必然破产。
-    """
+
+def kelly_fraction(p, payout):
+    """最大化期望对数增长率的下注比例，限定在 [0, 1]。"""
     p, b = float(p), float(payout)
     if b <= 0 or not (0 <= p <= 1):
         return {"error": "p 需在 0~1，payout 需 > 0"}
     q = 1 - p
-    f_full = p - q / b
+    f_full = full_fraction(p, 0, b)
     f_half = f_full / 2
     return {
         "p": round(p, 4),
@@ -218,9 +219,8 @@ def kelly_fraction(p, payout):
         "kelly_full": round(f_full, 4),
         "kelly_half": round(f_half, 4),
         "has_edge": f_full > 0,
-        "note": ("该下注项无优势 (f*<=0)，长期必亏，不应参与。" if f_full <= 0
-                 else "满凯利下注比例 {:.2f}%；半凯利 {:.2f}%（波动更小）。超过 2 倍凯利长期必然破产。"
-                 .format(f_full * 100, f_half * 100)),
+        "note": ("按输入参数，凯利下注比例为零。" if f_full == 0 else
+                 "满凯利最大化期望对数增长率，超过该比例会降低期望增长率。"),
     }
 
 # ============================================================
@@ -228,13 +228,13 @@ def kelly_fraction(p, payout):
 # ============================================================
 
 def videopoker_hand_probabilities():
-    """计算 C(52,5)=2,598,960 种组合，返回电子梭哈各牌型概率与解析 EV。
+    """计算 C(52,5)=2,598,960 种组合，返回电子梭哈各牌型概率与理论返还。
 
     返回：
         {
             "total": 2598960,
             "hands": [
-                {"name", "count", "probability", "payout", "ev_contribution"},
+                {"name", "count", "probability", "payout", "rtp_contribution"},
                 ...
             ],
             "all_discard_rtp": float,     # 全换策略理论 RTP
@@ -284,9 +284,10 @@ def videopoker_hand_probabilities():
             "probability_pct": f"{prob * 100:.4f}%",
             "payout": payout,
             "ev_contribution": round(ev, 6),
+            "rtp_contribution": round(prob * (1 + payout), 8) if payout else 0,
         })
 
-    # RTP = 净EV + 命中率（返还含本金：RTP = Σ P×(1+mult) = Σ P×mult + Σ P(win)）
+    # RTP = 命中时的加权净赔付 + 命中率（返还含本金：RTP = Σ P×(1+mult) = Σ P×mult + Σ P(win)）
     rtp = ev_sum + hit_rate
     return {
         "total": total,

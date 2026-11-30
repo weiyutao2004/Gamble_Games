@@ -7,7 +7,9 @@ GRANT = "/api/admin/users/alice/research-access"
 
 def test_research_routes_default_to_denied_for_players(client):
     topics = ("house_edge", "gamblers_ruin", "simulate", "bj_strategy", "streaks",
-              "kelly", "videopoker_prob", "videopoker_sim")
+              "kelly", "videopoker_prob", "videopoker_sim", "holdem_equity", "kelly_experiment",
+              "baccarat_compare", "videopoker_holds", "blackjack_actions", "holdem_dealer",
+              "five_card_odds", "slot_probabilities", "distribution_risk")
     assert client.get("/api/auth/me").json["research_access"] is False
     for topic in topics:
         response = client.get(f"/api/research/{topic}")

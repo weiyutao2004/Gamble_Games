@@ -657,8 +657,29 @@ body {
 .sidebar .menu-item.active { background: linear-gradient(90deg, #2b3a52, #1d2634); }
 .welcome-card { margin: clamp(.75rem, 5vw, 3rem) auto; padding: clamp(1rem, 3vw, 2rem); }
 .welcome-card ul { padding-inline-start: 1.25rem; }
-.research-tabs { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: thin; }
-.research-tabs .nav-item { flex: none; white-space: nowrap; }
+.research-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
+    gap: .75rem;
+}
+.research-card {
+    display: grid;
+    align-content: start;
+    gap: .35rem;
+    min-height: 6rem;
+    padding: .9rem 1rem;
+    border: 1px solid #344157;
+    border-radius: .65rem;
+    background: #1c2533;
+    color: #f0f3fa;
+    text-align: start;
+}
+.research-card:hover { background: #253249; border-color: #748aaa; }
+.research-card:focus-visible { outline: 2px solid #ffc857; outline-offset: 2px; }
+.research-card-title { font-weight: 700; font-size: 1.08rem; }
+.research-section-nav { display: flex; flex-wrap: wrap; gap: .4rem; }
+.research-section-nav .btn.active { background: #ffc857; border-color: #ffc857; color: #172031; }
+.research-back { color: #ffc857; }
 .table-panel .chip-grid, .game-panel canvas { max-width: 100%; }
 
 .login-wrap { width: min(100% - 1.5rem, 400px); margin: clamp(1rem, 7vh, 4rem) auto 1rem; }

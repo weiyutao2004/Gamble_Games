@@ -12,7 +12,11 @@ _PAIR_RANK = {11: "J", 12: "Q", 13: "K", 14: "A"}
 
 def payoff_for_hand(cards) -> tuple:
     """返回 (净赔率, 牌型名)。"""
-    rank, tb = evaluate_hand(cards)
+    return payoff_for_score(evaluate_hand(cards))
+
+
+def payoff_for_score(score) -> tuple:
+    rank, tb = score
     if rank == 8:
         return (800, "皇家同花顺") if tb == 14 else (50, "同花顺")
     t = {7: (25, "四条"), 6: (9, "葫芦"), 5: (6, "同花"), 4: (4, "顺子"), 3: (3, "三条"), 2: (2, "两对")}

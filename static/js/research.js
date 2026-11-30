@@ -1,14 +1,5 @@
 /* ============================================================
    research.js —— 概率论与胜率研究面板
-   ------------------------------------------------------------
-   七个标签页：
-   1) 庄家优势表：轮盘/骰宝/百家乐各下注项的解析胜率、期望(EV)、庄家优势
-   2) 蒙特卡洛模拟：对某游戏某下注项跑 n 局，展示收敛 + 方差/95%CI/最大回撤
-   3) 赌徒破产：给定本金/目标/胜率，计算破产概率与期望对局数
-   4) 21点策略对比：四种玩家策略（含完整基本策略+Double）的庄家优势对比
-   5) 连败分布：连败长度直方图 + 理论频次与 ≥k 连败概率对照
-   6) 凯利公式：正期望下的最优下注比例（full/half Kelly）
-   7) 电子梭哈分析：五张牌组合概率表 + 策略蒙特卡洛 RTP 对比
    数据来自 GET /api/research/<topic>；本模块只读不改玩家状态。
    ============================================================ */
 console.log("[casino] research.js loaded");
@@ -28,146 +19,157 @@ function openResearch() {
     container.append(buildResearchPanel());
 }
 
-/* ---------------- 面板骨架 ---------------- */
 function buildResearchPanel() {
-    const panel = el("div", { class: "game-panel" },
-        el("h3", { class: "game-title", text: tr("📊 概率与胜率研究") }),
-        el("p", { class: "game-desc text-secondary", text: tr("期望值(EV)、庄家优势(House Edge)、蒙特卡洛模拟与赌徒破产 —— 纯研究模块，不影响你的积分。") }));
+    const panel = el("div", { class: "game-panel research-lab" });
+    const pages = [
+        ["baccarat", "百家乐", "三版本派彩、庄家优势和资金回撤", [
+            ["版本与风险对比", (pane) => buildBaccaratResearch(pane, openDistribution)],
+        ]],
+        ["holdem", "德州扑克", "多人跟注权益与单人各街决策", [
+            ["多人桌 · 跟注 EV", (pane) => buildHoldemEquityForm(pane, openDistribution)],
+            ["单人对庄 · 行动 EV", (pane) => buildDealerHoldemForm(pane, openDistribution)],
+        ]],
+        ["blackjack", "21 点", "要牌、停牌和加倍的期望收益", [
+            ["行动 EV", (pane) => buildBlackjackActionsForm(pane, openDistribution)], ["整套策略模拟", buildBjStrategyForm],
+        ]],
+        ["roulette", "轮盘", "37 格赔率、收益波动和连败", betResearchPages("roulette", openDistribution)],
+        ["sicbo", "骰宝", "216 种组合下的赔率和风险", betResearchPages("sicbo", openDistribution)],
+        ["videopoker", "电子梭哈", "32 种留牌方案的收益排名", [
+            ["留牌 EV", (pane) => buildVideoHoldForm(pane, openDistribution)], ["牌型概率与策略模拟", buildVideopokerForm],
+        ]],
+        ["poker", "五张梭哈", "固定手牌对随机对手的胜率", [
+            ["手牌胜率", (pane) => buildFiveCardForm(pane, openDistribution)], ["蒙特卡洛模拟", (pane) => buildMcForm(pane, "poker")],
+        ]],
+        ["slots", "老虎机", "符号命中率、多线中奖与返还率", [
+            ["符号与赔付线", (pane) => buildSlotResearchForm(pane, openDistribution)], ...betResearchPages("slots", openDistribution).slice(1),
+        ]],
+        ["capital", "资金与风险", "固定注额、凯利仓位与资金触底", [
+            ["完整收益分布", (pane) => buildDistributionForm(pane, distribution)],
+            ["凯利仓位实验", buildKellyExperimentForm],
+            ["凯利公式", buildKellyForm], ["赌徒破产", buildRuinForm],
+        ]],
+    ];
+    let distribution;
 
-    const tabs = el("ul", { class: "nav nav-tabs research-tabs mt-3" },
-        el("li", { class: "nav-item" },
-            el("button", { class: "nav-link active", "data-bs-toggle": "tab", "data-bs-target": "#res-edge", type: "button", text: tr("① 庄家优势表") })),
-        el("li", { class: "nav-item" },
-            el("button", { class: "nav-link", "data-bs-toggle": "tab", "data-bs-target": "#res-mc", type: "button", text: tr("② 蒙特卡洛模拟") })),
-        el("li", { class: "nav-item" },
-            el("button", { class: "nav-link", "data-bs-toggle": "tab", "data-bs-target": "#res-ruin", type: "button", text: tr("③ 赌徒破产") })),
-        el("li", { class: "nav-item" },
-            el("button", { class: "nav-link", "data-bs-toggle": "tab", "data-bs-target": "#res-bj", type: "button", text: tr("④ 21点策略对比") })),
-        el("li", { class: "nav-item" },
-            el("button", { class: "nav-link", "data-bs-toggle": "tab", "data-bs-target": "#res-streak", type: "button", text: tr("⑤ 连败分布") })),
-        el("li", { class: "nav-item" },
-            el("button", { class: "nav-link", "data-bs-toggle": "tab", "data-bs-target": "#res-kelly", type: "button", text: tr("⑥ 凯利公式") })),
-        el("li", { class: "nav-item" },
-            el("button", { class: "nav-link", "data-bs-toggle": "tab", "data-bs-target": "#res-vp", type: "button", text: tr("⑦ 电子梭哈分析") })));
+    function showHome() {
+        panel.replaceChildren(
+            el("h1", { class: "game-title", text: tr("📊 概率与胜率研究") }),
+            el("p", { class: "game-desc text-secondary", text: tr("选择一个玩法，查看赔率、比较决策或模拟资金风险。") }),
+            el("div", { class: "research-grid" }, ...pages.map(([id, title, summary]) =>
+                el("button", { class: "research-card", type: "button", "data-research-game": id,
+                    onClick: () => showGame(id) },
+                    el("span", { class: "research-card-title", text: tr(title) }),
+                    el("span", { class: "small text-secondary", text: tr(summary) })))));
+    }
 
-    const edgePane = el("div", { class: "tab-pane fade show active mt-3", id: "res-edge" });
-    const mcPane = el("div", { class: "tab-pane fade mt-3", id: "res-mc" });
-    const ruinPane = el("div", { class: "tab-pane fade mt-3", id: "res-ruin" });
-    const bjPane = el("div", { class: "tab-pane fade mt-3", id: "res-bj" });
-    const streakPane = el("div", { class: "tab-pane fade mt-3", id: "res-streak" });
-    const kellyPane = el("div", { class: "tab-pane fade mt-3", id: "res-kelly" });
-    const vpPane = el("div", { class: "tab-pane fade mt-3", id: "res-vp" });
+    function showGame(id) {
+        const [, title, , sections] = pages.find(([key]) => key === id);
+        const heading = el("h1", { class: "game-title", tabindex: "-1", text: tr(title) });
+        const navigation = el("nav", { class: "research-section-nav mb-3", "aria-label": tr("研究工具") });
+        const content = el("div");
+        const built = new Map();
+        const buttons = sections.map(([label], index) => el("button", {
+            type: "button", class: "btn btn-sm btn-outline-secondary",
+            onClick: () => selectSection(index), text: tr(label),
+        }));
+        navigation.append(...buttons);
+        panel.replaceChildren(
+            el("button", { type: "button", class: "btn btn-link research-back px-0 mb-2",
+                onClick: () => { showHome(); panel.querySelector(`[data-research-game="${id}"]`).focus(); },
+                text: tr("← 全部玩法") }),
+            heading, sections.length > 1 ? navigation : "", content);
 
-    panel.append(tabs,
-        el("div", { class: "tab-content" }, edgePane, mcPane, ruinPane, bjPane, streakPane, kellyPane, vpPane));
+        function selectSection(index) {
+            buttons.forEach((button, i) => {
+                button.classList.toggle("active", i === index);
+                button.setAttribute("aria-pressed", String(i === index));
+            });
+            if (!built.has(index)) {
+                const pane = el("section", { "aria-label": tr(sections[index][0]) });
+                built.set(index, pane);
+                content.append(pane);
+                sections[index][1](pane);
+            }
+            for (const [key, pane] of built) pane.hidden = key !== index;
+        }
 
-    buildEdgeTable(edgePane);
-    buildMcForm(mcPane);
-    buildRuinForm(ruinPane);
-    buildBjStrategyForm(bjPane);
-    buildStreaksForm(streakPane);
-    buildKellyForm(kellyPane);
-    buildVideopokerForm(vpPane);
+        selectSection(0);
+        heading.focus();
+    }
+
+    function openDistribution(label, rows, bankroll, fixed) {
+        distribution = { label, rows, bankroll, fixed };
+        showGame("capital");
+    }
+
+    showHome();
     return panel;
 }
 
-/* ---------------- Tab1：庄家优势表 ---------------- */
-async function buildEdgeTable(pane) {
-    pane.innerHTML = "";
+function betResearchPages(gid, openDistribution) {
+    return [
+        ["赔率与波动", (pane) => buildEdgeTable(pane, gid, openDistribution)],
+        ["蒙特卡洛模拟", (pane) => buildMcForm(pane, gid)],
+        ["连败分布", (pane) => buildStreaksForm(pane, gid)],
+    ];
+}
+
+async function buildEdgeTable(pane, gid, openDistribution) {
+    pane.textContent = tr("加载中……");
     try {
         const r = await Api.get("/api/research/house_edge");
-        if (!r.ok) throw new Error(tr("接口异常"));
-        const data = r.data;
-
-        const EDGE_NOTES = {
-            roulette: tr("欧式单0轮盘：任意下注项的庄家优势恒为 ")
-                + ((data.roulette && data.roulette.house_edge && data.roulette.house_edge.house_edge_pct) || "2.70%")
-                + tr("（37 格中 0 让庄通吃）"),
-            sicbo: tr("穷举 216 种骰面组合；大/小/单/双遇全围判负"),
-            baccarat: tr("押庄/闲遇和局退本，EV = P(胜)×赔率 − P(负)"),
-        };
-
-        for (const gid of ["roulette", "sicbo", "baccarat"]) {
-            const g = data[gid];
-            if (!g) continue;
-            const pushCol = gid === "baccarat";    // 只有百家乐存在平局（退本）结果
-
-            // 表头
-            const headRow = el("tr", {},
-                el("th", { scope: "col", text: tr("下注项") }),
-                el("th", { scope: "col", class: "text-end", text: tr("胜率 P(win)") }));
-            if (pushCol) headRow.append(el("th", { scope: "col", class: "text-end", text: tr("平局率") }));
-            headRow.append(
-                el("th", { scope: "col", class: "text-end", text: tr("赔率") }),
-                el("th", { scope: "col", class: "text-end", text: tr("期望 EV") }),
-                el("th", { scope: "col", class: "text-end", text: tr("庄家优势") }));
-
-            // 数据行
-            const tb = el("tbody", {});
-            for (const it of g.items) {
-                let label, p, mult, ev, push = 0;
-                if (Array.isArray(it)) { label = it[0]; p = it[1]; mult = it[2]; ev = it[3]; }
-                else { label = it.label; p = it.p_win; mult = it.payout; ev = it.ev; if (it.push_rate != null) push = it.push_rate; }
-                const row = el("tr", {},
-                    el("td", { text: String(label) }),
-                    el("td", { class: "text-end", text: (p * 100).toFixed(2) + "%" }));
-                if (pushCol) row.append(el("td", { class: "text-end text-secondary", text: (push * 100).toFixed(2) + "%" }));
-                row.append(
-                    el("td", { class: "text-end", text: mult + ":1" }),
-                    el("td", { class: "text-end " + (ev < 0 ? "text-danger" : "text-success"), text: Number(ev).toFixed(4) }),
-                    el("td", { class: "text-end text-danger fw-bold", text: (ev * -100).toFixed(2) + "%" }));
-                tb.append(row);
-            }
-
-            const tbl = el("table", { class: "table table-sm table-striped table-hover align-middle mb-0", style: "white-space:nowrap;" });
-            tbl.append(el("thead", {}, headRow), tb);
-
-            // 卡片包裹（骰宝行数多，限高纵向滚动）
-            const header = el("div", { class: "card-header d-flex align-items-center justify-content-between gap-2 flex-wrap" },
-                el("span", { class: "fw-bold", text: `${emojiof(gid)} ${g.name}` }),
-                EDGE_NOTES[gid] ? el("span", { class: "small text-warning", text: EDGE_NOTES[gid] }) : null);
-            const bodyWrap = el("div", { class: "card-body py-2" });
-            const resp = el("div", { class: "table-responsive" }, tbl);
-            if (gid === "sicbo") resp.style.maxHeight = "320px";   // 26 行太长，限高滚动
-            bodyWrap.append(resp);
-            const card = el("div", { class: "card edge-card mb-3" });
-            card.append(header, bodyWrap);
-            pane.append(card);
-        }
-        pane.append(el("div", { class: "small text-secondary mt-1",
-            text: tr("口径：EV = Σ P(命中)×赔率 − P(未中)×1（净收益）；庄家优势 = −EV。EV<0 即长期必输，负值越大输得越快。") }));
-    } catch (e) {
-        pane.innerHTML = "";
-        pane.append(el("div", { class: "alert alert-danger small", text: tr("加载失败：") + e.message }));
+        if (!r.ok) throw new Error(r.error || tr("接口异常"));
+        const game = r.data[gid];
+        pane.replaceChildren(el("p", { class: "small text-secondary", text: gid === "roulette"
+            ? game.house_edge.note : tr("穷举 216 种骰面组合；大/小/单/双遇全围判负") }));
+        experimentTable(pane, ["下注项", "胜率", "净赔率", "期望 EV", "标准差", "庄家优势", "资金与风险"],
+            game.items.map(([label, p, payout, ev]) => {
+                const total = gid === "roulette" ? 37 : 216;
+                const probability = Math.round(p * total) / total;
+                const std = (1 + payout) * Math.sqrt(probability * (1 - probability));
+                return [label, experimentPercent(probability), `${payout}:1`, experimentAmount(ev),
+                    experimentAmount(std), experimentPercent(-ev), distributionButton(label,
+                        [{ net: -1, probability: 1 - probability }, { net: payout, probability }], openDistribution)];
+            }));
+    } catch (error) {
+        pane.replaceChildren(el("div", { class: "alert alert-danger", text: error.message }));
     }
 }
-/* ---------------- Tab2：蒙特卡洛模拟 ---------------- */
+
 const MC_GAMES = [
     { id: "roulette", name: tr("轮盘 · 红/黑"), options: { kind: "color", value: "red" }, theory: "2.70%", theoryVal: 2.7 },
+    { id: "roulette", name: tr("轮盘 · 单押 0"), options: { kind: "straight", value: 0 }, theory: "2.70%", theoryVal: 2.7 },
     { id: "sicbo", name: tr("骰宝 · 大"), options: { kind: "big" }, theory: "2.78%", theoryVal: 2.78 },
+    { id: "sicbo", name: tr("任一全围"), options: { kind: "triple_any" }, theory: "30.56%", theoryVal: 30.56 },
+    { id: "sicbo", name: tr("点数和 4（50:1）"), options: { kind: "sum", value: 4 }, theory: "29.17%", theoryVal: 29.17 },
     { id: "poker", name: tr("扑克 · 梭哈"), options: {}, theory: tr("≈0%（公平对赌）"), theoryVal: 0 },
     { id: "slots", name: tr("老虎机 · 全线"), options: {}, theory: tr("由符号权重决定"), theoryVal: null },
 ];
 
-function buildMcForm(pane) {
+function buildMcForm(pane, gameId) {
+    const choices = MC_GAMES.filter((game) => game.id === gameId);
     const sel = el("select", { class: "form-select form-select-sm", style: "max-width:240px;display:inline-block;width:auto;" },
-        ...MC_GAMES.map((g) => el("option", { value: g.id, text: g.name })));
+        ...choices.map((g, index) => el("option", { value: index, text: g.name })));
     const nIn = el("input", { type: "number", class: "form-control form-control-sm", style: "max-width:140px;display:inline-block;width:auto;", value: "10000", min: "100", step: "100" });
+    const seedIn = el("input", { class: "form-control form-control-sm", type: "number", min: "0", max: "4294967295" });
     const out = el("div", { class: "mt-3" });
 
     async function run() {
-        const gid = sel.value;
-        const cfg = MC_GAMES.find((x) => x.id === gid);
+        const cfg = choices[Number(sel.value)];
+        const gid = cfg.id;
         const n = parseInt(nIn.value, 10);
         if (!n || n < 100) { showToast(tr("局数至少 100"), "error"); return; }
         out.innerHTML = "";
         out.append(el("div", { class: "text-secondary small", text: tr("模拟中……") }));
         // 收敛阶梯：从小到大逐级模拟，观察频率趋近理论值（大数定律）
-        const ladder = [100, 1000, 5000].filter((v) => v <= n).concat(n > 5000 ? [n] : []);
+        const ladder = [100, 1000, 5000].filter((v) => v < n).concat(n);
+        const seed = Number(seedIn.value || crypto.getRandomValues(new Uint32Array(1))[0]);
         try {
+            if (!seedIn.checkValidity()) throw new Error(tr("随机种子须为 0 至 4294967295 的整数。"));
+            seedIn.value = seed;
             const rows = [];
             for (const nn of ladder) {
-                const q = `/api/research/simulate?game=${gid}&n=${nn}&bet=10`
+                const q = `/api/research/simulate?game=${gid}&n=${nn}&bet=10&seed=${seed}`
                     + Object.entries(cfg.options).map(([k, v]) => `&${k}=${encodeURIComponent(v)}`).join("");
                 const r = await Api.get(q);
                 if (!r.ok) throw new Error(r.error || tr("模拟失败"));
@@ -195,7 +197,8 @@ function buildMcForm(pane) {
                     el("td", { class: "text-danger", text: row.d.sim_house_edge_pct })));
             }
             tbl.append(tb);
-            out.append(el("div", { class: "table-responsive" }, tbl));
+            out.append(el("div", { class: "table-responsive" }, tbl),
+                exportResearch("simulate", { game: gid, seed, ...cfg.options }, rows));
             // 收敛折线图：模拟庄家优势% 随 N 变化（虚线为理论值）
             const cv = document.createElement("canvas");
             out.append(cv);
@@ -209,7 +212,7 @@ function buildMcForm(pane) {
                         : null,
                 });
             out.append(el("div", { class: "small text-secondary",
-                text: tr`理论参考庄家优势：${cfg.theory}。随着 N 增大，模拟值逐渐逼近理论值——这就是大数定律。` }));
+                text: tr`理论参考庄家优势：${cfg.theory}。各样本量共用同一条模拟序列。` }));
         } catch (e) {
             out.innerHTML = "";
             out.append(el("div", { class: "alert alert-danger small", text: tr("模拟失败：") + e.message }));
@@ -219,6 +222,8 @@ function buildMcForm(pane) {
     pane.append(
         el("div", { class: "bet-row align-items-center" }, el("span", { class: "small me-2", text: tr("选择下注项：") }), sel),
         el("div", { class: "bet-row mt-2 align-items-center" }, el("span", { class: "small me-2", text: tr("模拟局数 N：") }), nIn),
+        el("label", { class: "d-block mt-2", style: "max-width:240px" },
+            el("span", { class: "small", text: tr("随机种子（留空随机）") }), seedIn),
         el("button", { class: "btn btn-warning btn-sm mt-2", text: tr("▶ 开始模拟"), onClick: run }),
         out);
 }
@@ -233,11 +238,11 @@ function buildRuinForm(pane) {
     async function run() {
         const w = parseInt(wIn.value, 10), goal = parseInt(gIn.value, 10), p = parseFloat(pIn.value);
         if (!(w > 0) || !(goal > w)) { showToast(tr("需满足 0 < 本金 < 目标"), "error"); return; }
-        if (!(p > 0 && p < 1)) { showToast(tr("胜率需在 0~1 之间"), "error"); return; }
+        if (!(p >= 0.01 && p <= 0.99)) { showToast(tr("胜率需在 0.01 至 0.99 之间"), "error"); return; }
         const r = await Api.get(`/api/research/gamblers_ruin?wealth=${w}&goal=${goal}&p=${p}`);
         out.innerHTML = "";
         const d = (r && r.data) || {};
-        if (!r.ok || d.error) { out.append(el("div", { class: "alert alert-danger small", text: d.error || tr("计算失败") })); return; }
+        if (!r.ok || d.error) { out.append(el("div", { class: "alert alert-danger small", text: r.error || d.error || tr("计算失败") })); return; }
         const card = (label, val, cls) => el("div", { class: "col-md-4" },
             el("div", { class: `card text-center border-${cls}` },
                 el("div", { class: "card-body py-2" },
@@ -267,11 +272,8 @@ function buildRuinForm(pane) {
         } catch (e) { /* 曲线失败不影响主结果 */ }
 
         out.append(el("div", { class: "small text-secondary mt-2",
-            text: tr`模型：本金 ${d.wealth} 单位，每局以 p=${d.p} 概率 +1、否则 −1；到 0 破产 / 到 ${d.goal} 停止。闭式解 P_ruin=(r^i−r^N)/(1−r^N)，r=q/p。` }));
-        out.append(el("div", { class: "small mt-1",
-            text: d.p_ruin > 0.9
-                ? tr("💡 即使胜率接近一半，长期玩下去几乎必然破产——这就是为什么赌场永远赢。")
-                : tr("💡 试试把胜率降到 0.48（真实赌局的劣势方），看破产概率如何飙升！") }));
+            text: tr`模型：本金 ${d.wealth} 单位，每局以 p=${d.p} 概率 +1、否则 −1；到 0 破产 / 到 ${d.goal} 停止。` }));
+
     }
 
     pane.append(
@@ -294,7 +296,7 @@ function buildBjStrategyForm(pane) {
         const n = parseInt(nIn.value, 10);
         if (!n || n < 1000) { showToast(tr("局数至少 1000（样本太小无意义）"), "error"); return; }
         out.innerHTML = "";
-        out.append(el("div", { class: "text-secondary small", text: tr("模拟中（每策略各跑 ") + n + tr(" 局，同一随机流公平对比）……") }));
+        out.append(el("div", { class: "text-secondary small", text: tr("模拟中（每策略各跑 ") + n + tr(" 局）……") }));
         try {
             const r = await Api.get(`/api/research/bj_strategy?n=${n}`);
             if (!r.ok) throw new Error(r.error || tr("模拟失败"));
@@ -320,10 +322,10 @@ function buildBjStrategyForm(pane) {
                     el("td", { text: (row.push_rate * 100).toFixed(2) + "%" }),
                     el("td", { class: "text-warning", text: (row.bust_rate * 100).toFixed(2) + "%" }),
                     el("td", { text: String(row.avg_wagered ?? "--") }),
-                    el("td", { class: "text-danger", text: row.avg_ev.toFixed(2) }),
+                    el("td", { class: row.avg_ev < 0 ? "text-danger" : "text-success", text: row.avg_ev.toFixed(2) }),
                     el("td", { class: "text-secondary", text: `±${row.ev_ci95 ?? "--"}` }),
                     el("td", { text: String(row.ev_std ?? "--") }),
-                    el("td", { class: "text-danger fw-bold", text: row.house_edge_pct })));
+                    el("td", { class: parseFloat(row.house_edge_pct) > 0 ? "text-danger fw-bold" : "text-success fw-bold", text: row.house_edge_pct })));
             }
             tbl.append(tb);
             out.append(el("div", { class: "table-responsive" }, tbl));
@@ -333,11 +335,11 @@ function buildBjStrategyForm(pane) {
             out.append(cv);
             drawBarChart(cv,
                 d.results.map((x) => x.name),
-                d.results.map((x) => Math.abs(parseFloat(x.house_edge_pct))),
+                d.results.map((x) => parseFloat(x.house_edge_pct)),
                 { color: "#ff8787", yLabel: tr("庄家优势 %") });
 
             out.append(el("div", { class: "small text-secondary mt-2",
-                text: "📌 " + d.note + tr(" 柱高=庄家优势，越矮对玩家越有利。基本策略能把劣势压到最低——会玩和瞎玩差距巨大。") }));
+                text: d.note + " " + tr("庄家优势按每局初始下注额计算。") }));
         } catch (e) {
             out.innerHTML = "";
             out.append(el("div", { class: "alert alert-danger small", text: tr("模拟失败：") + e.message }));
@@ -345,28 +347,23 @@ function buildBjStrategyForm(pane) {
     }
 
     pane.append(
-        el("p", { class: "small text-secondary mb-2", text: tr("同一副牌随机流下对比四种玩家策略（每策略各 n 局），看“怎么打”对胜率的影响。") }),
+        el("p", { class: "small text-secondary mb-2", text: tr("比较四种策略的净收益、胜率和爆牌率。") }),
         el("div", { class: "bet-row align-items-center" }, el("span", { class: "small me-2", text: tr("每策略局数 N：") }), nIn),
         el("button", { class: "btn btn-warning btn-sm mt-2", text: tr("▶ 开始对比"), onClick: run }),
         out);
 }
 
 /* ---------------- Tab5：连败分布 ---------------- */
-const STREAK_GAMES = [
-    { id: "roulette", name: tr("轮盘 · 红/黑"), options: { kind: "color", value: "red" } },
-    { id: "sicbo", name: tr("骰宝 · 大"), options: { kind: "big" } },
-    { id: "slots", name: tr("老虎机 · 全线"), options: {} },
-];
-
-function buildStreaksForm(pane) {
+function buildStreaksForm(pane, gameId) {
+    const choices = MC_GAMES.filter((game) => game.id === gameId);
     const sel = el("select", { class: "form-select form-select-sm", style: "max-width:240px;display:inline-block;width:auto;" },
-        ...STREAK_GAMES.map((g) => el("option", { value: g.id, text: g.name })));
+        ...choices.map((g, index) => el("option", { value: index, text: g.name })));
     const nIn = el("input", { type: "number", class: "form-control form-control-sm", style: "max-width:140px;display:inline-block;width:auto;", value: "20000", min: "100", step: "1000" });
     const out = el("div", { class: "mt-3" });
 
     async function run() {
-        const gid = sel.value;
-        const cfg = STREAK_GAMES.find((x) => x.id === gid);
+        const cfg = choices[Number(sel.value)];
+        const gid = cfg.id;
         const n = parseInt(nIn.value, 10);
         if (!n || n < 100) { showToast(tr("局数至少 100"), "error"); return; }
         out.innerHTML = "";
@@ -411,23 +408,23 @@ function buildStreaksForm(pane) {
             tbl.append(el("thead", {}, el("tr", {},
                 el("th", { text: tr("连败长度 k") }),
                 el("th", { text: tr("实测次数") }),
-                el("th", { text: tr("理论期望 ≈ N·qᵏ·(1−q)") }),
-                el("th", { text: tr("≥k 连败概率 ≈ qᵏ") }))));
+                el("th", { text: tr("独立模型下的期望次数") }),
+                el("th", { text: tr("指定 k 局全输概率 qᵏ") }))));
             const tb = el("tbody", {});
             for (const k of keys.slice(0, 12)) {
                 const actual = d.histogram[String(k)];
-                const theory = d.n * Math.pow(d.q, k) * (1 - d.q);
+                const theory = d.expected_counts[String(k)];
                 tb.append(el("tr", {},
                     el("td", { text: String(k) }),
                     el("td", { text: String(actual) }),
                     el("td", { class: "text-secondary", text: theory.toFixed(1) }),
-                    el("td", { class: "text-secondary", text: (Math.pow(d.q, k) * 100).toFixed(3) + "%" })));
+                    el("td", { class: "text-secondary", text: (Math.pow(d.losses / d.n, k) * 100).toFixed(3) + "%" })));
             }
             tbl.append(tb);
             out.append(el("div", { class: "table-responsive" }, tbl));
 
             out.append(el("div", { class: "small text-secondary mt-2",
-                text: tr`💡 即使单局失败率只有 ${(d.q * 100).toFixed(1)}%，${d.n} 局里也出现了 ${d.max_streak} 连败——连输十几把不是“手气差”，是数学必然。` }));
+                text: tr("退本会中断连败。理论期望使用模拟中的单局亏损率，并计入样本两端。") }));
         } catch (e) {
             out.innerHTML = "";
             out.append(el("div", { class: "alert alert-danger small", text: tr("模拟失败：") + e.message }));
@@ -444,14 +441,14 @@ function buildStreaksForm(pane) {
 
 /* ---------------- Tab6：凯利公式 ---------------- */
 function buildKellyForm(pane) {
-    const pIn = el("input", { type: "number", class: "form-control form-control-sm", style: "max-width:120px;display:inline-block;width:auto;", value: "0.52", min: "0.01", max: "0.99", step: "0.01" });
+    const pIn = el("input", { type: "number", class: "form-control form-control-sm", style: "max-width:120px;display:inline-block;width:auto;", value: "0.52", min: "0", max: "1", step: "0.01" });
     const bIn = el("input", { type: "number", class: "form-control form-control-sm", style: "max-width:120px;display:inline-block;width:auto;", value: "1", min: "0.1", step: "0.1" });
     const bankIn = el("input", { type: "number", class: "form-control form-control-sm", style: "max-width:140px;display:inline-block;width:auto;", value: "1000", min: "1" });
     const out = el("div", { class: "mt-3" });
 
     async function run() {
         const p = parseFloat(pIn.value), b = parseFloat(bIn.value), bank = parseFloat(bankIn.value) || 0;
-        if (!(p > 0 && p < 1)) { showToast(tr("胜率需在 0~1 之间"), "error"); return; }
+        if (!(p >= 0 && p <= 1)) { showToast(tr("胜率需在 0~1 之间"), "error"); return; }
         if (!(b > 0)) { showToast(tr("净赔率需大于 0"), "error"); return; }
         out.innerHTML = "";
         out.append(el("div", { class: "text-secondary small", text: tr("计算中……") }));
@@ -470,13 +467,10 @@ function buildKellyForm(pane) {
             out.append(el("div", { class: "row g-2" },
                 card(tr("满凯利下注比例 f*（占资金）"), fullPct, d.has_edge ? "success" : "secondary"),
                 card(tr("半凯利（波动更稳）"), halfPct, d.has_edge ? "warning" : "secondary"),
-                card(tr("建议单笔下注额"), bank > 0 && d.has_edge ? "≈ " + (bank * d.kelly_half).toFixed(0) + tr(" 单位") : "--", bank > 0 && d.has_edge ? "primary" : "secondary")));
+                card(tr("半凯利对应金额"), bank > 0 ? "≈ " + (bank * d.kelly_half).toFixed(2) + tr(" 单位") : "--", bank > 0 && d.has_edge ? "primary" : "secondary")));
             out.append(el("div", { class: "small mt-2 alert " + (d.has_edge ? "alert-success" : "alert-warning") + " py-2", text: d.note }));
             out.append(el("div", { class: "small text-secondary mt-1",
-                text: tr("公式 f* = p − q/b（b=净赔率）。注意：凯利建立在“单轮独立、赔率恒定”的理想模型上，")
-                    + (d.has_edge
-                        ? tr("这里用半凯利作为更稳健的注码参考；超过满凯利下注，长期资金增长率转负、必然趋于破产。")
-                        : tr("本例 f*≤0 说明该下注项根本没有优势——正确做法就是不下注。")) }));
+                text: tr("公式 f* = max(0, p − (1 − p)/b)。模型假设各局独立、净赔率恒定，且只有输赢两种结果。") }));
         } catch (e) {
             out.innerHTML = "";
             out.append(el("div", { class: "alert alert-danger small", text: tr("计算失败：") + e.message }));
@@ -484,7 +478,7 @@ function buildKellyForm(pane) {
     }
 
     pane.append(
-        el("p", { class: "small text-secondary mb-2", text: tr("凯利公式(Kelly Criterion)：在你有正期望优势时，算出最优下注金额占资金的比例，让长期资金增长最快。无优势时答案是 0——别下注。") }),
+        el("p", { class: "small text-secondary mb-2", text: tr("输入胜率和净赔率，计算使期望对数资金增长率最大的下注比例。") }),
         el("div", { class: "bet-row align-items-center" },
             el("span", { class: "small me-1", text: tr("每局胜率 p") }), pIn,
             el("span", { class: "small mx-1", text: tr("净赔率 b") }), bIn,
@@ -499,7 +493,7 @@ function buildVideopokerForm(pane) {
 
     // Section A：解析概率表（自动加载）
     const probSection = el("div", { class: "edge-card mb-3" });
-    probSection.append(el("div", { class: "card-header fw-bold", text: tr("📐 初始发牌概率与解析 EV") }));
+    probSection.append(el("div", { class: "card-header fw-bold", text: tr("五张牌的组合概率与理论返还") }));
     const probBody = el("div", { class: "card-body py-2" });
     probBody.append(el("div", { class: "small text-secondary", text: tr("加载中……") }));
     probSection.append(probBody);
@@ -515,7 +509,7 @@ function buildVideopokerForm(pane) {
             el("th", { scope: "col", class: "text-end", text: tr("组合数") }),
             el("th", { scope: "col", class: "text-end", text: tr("概率") }),
             el("th", { scope: "col", class: "text-end", text: tr("赔率") }),
-            el("th", { scope: "col", class: "text-end", text: tr("EV 贡献") }))));
+            el("th", { scope: "col", class: "text-end", text: tr("RTP 贡献") }))));
         const tb = el("tbody", {});
         for (const h of d.hands) {
             tb.append(el("tr", {},
@@ -523,7 +517,7 @@ function buildVideopokerForm(pane) {
                 el("td", { class: "text-end", text: h.count.toLocaleString() }),
                 el("td", { class: "text-end", text: h.probability_pct }),
                 el("td", { class: "text-end", text: h.payout ? `×${h.payout}` : "--" }),
-                el("td", { class: "text-end " + (h.ev_contribution > 0 ? "text-success" : "text-secondary"), text: h.ev_contribution > 0 ? `${(h.ev_contribution * 100).toFixed(2)}%` : "--" })));
+                el("td", { class: "text-end " + (h.rtp_contribution > 0 ? "text-success" : "text-secondary"), text: h.rtp_contribution > 0 ? `${(h.rtp_contribution * 100).toFixed(2)}%` : "--" })));
         }
         tbl.append(tb);
         probBody.append(el("div", { class: "table-responsive" }, tbl));
@@ -587,5 +581,5 @@ function buildVideopokerForm(pane) {
     simSection.append(simBody);
     pane.append(simSection);
     pane.append(el("div", { class: "small text-secondary mt-2",
-        text: tr("💡 电子梭哈的庄家优势完全取决于策略。全换策略 RTP 仅 ~54%，用好持牌策略可大幅提升。") }));
+        text: tr("两种持牌策略使用相同的赔付表。模拟 RTP 会随样本变化。") }));
 }

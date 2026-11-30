@@ -89,7 +89,7 @@ def simulate(game_id, options, n=1000, bet=10, seed=None):
         mean += delta / count
         variance_sum += delta * (net - mean)
         cum += net
-        if count % sample_step == 0:
+        if count % sample_step == 0 or count == n:
             path.append(round(cum, 3))
         if cum > cur_peak:
             cur_peak = cum
@@ -136,7 +136,7 @@ def streaks(game_id, options=None, n=10000, bet=10, seed=None):
         max_streak: 最长连败
         avg_streak: 连败段的平均长度
         q         : 实测单局失败率（供理论曲线对照）
-    理论参考：长度恰为 k 的连败期望次数 ≈ n * q^k * (1-q)
+    理论参考假设各局独立，并计入样本两端的连败段。
     """
     registry = get_registry()
     game = registry.get(game_id)
@@ -155,7 +155,7 @@ def streaks(game_id, options=None, n=10000, bet=10, seed=None):
     losses = 0
     for _ in range(n):
         result = sim.play(bet, dict(options))
-        if result.won:
+        if result.amount >= bet:
             if cur:
                 hist[cur] = hist.get(cur, 0) + 1
             cur = 0
@@ -174,6 +174,10 @@ def streaks(game_id, options=None, n=10000, bet=10, seed=None):
         "game": game_id, "game_name": GAME_NAMES.get(game_id, game_id),
         "n": n, "losses": losses, "q": round(q, 4),
         "histogram": {str(k): v for k, v in sorted(hist.items())},
+        "expected_counts": {
+            str(k): q**k * ((n - k - 1) * (1 - q)**2 + 2 * (1 - q)) if k < n else q**n
+            for k in hist
+        },
         "max_streak": max_streak,
         "avg_streak": round(avg_streak, 2),
     }

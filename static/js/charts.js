@@ -14,7 +14,7 @@ const CHART_COLORS = ["#4da3ff", "#ffd34d", "#7ee08f", "#ff8787", "#c792ea"];
 function _chartSetup(canvas, height, opts) {
     const dpr = window.devicePixelRatio || 1;
     const maxW = (opts && opts.maxWidth) || 760;   // 固定最大宽度，避免在宽屏下被横向拉长
-    const raw = Math.max(320, canvas.clientWidth || maxW);
+    const raw = Math.max(220, canvas.parentElement?.clientWidth || maxW);
     const width = Math.min(raw, maxW);
     canvas.width = width * dpr;
     canvas.height = height * dpr;
@@ -33,7 +33,7 @@ function _niceTicks(min, max, count) {
     const step = (norm >= 5 ? 5 : norm >= 2 ? 2 : 1) * mag;
     const start = Math.ceil(min / step) * step;
     const ticks = [];
-    for (let v = start; v <= max + 1e-9; v += step) ticks.push(v);
+    for (let v = start; v <= max + step * 1e-9; v += step) ticks.push(v);
     return ticks;
 }
 
@@ -49,7 +49,7 @@ function _frame(ctx, w, h, pad) {
 function drawLineChart(canvas, labels, series, opts = {}) {
     const H = opts.height || 280;
     const { ctx, width: W } = _chartSetup(canvas, H, opts);
-    const pad = { left: 60, right: 18, top: 30, bottom: 42 };
+    const pad = { left: 60, right: 18, top: opts.legend === false ? 18 : 30, bottom: 42 };
     const pw = W - pad.left - pad.right, ph = H - pad.top - pad.bottom;
 
     let vals = series.flatMap((s) => s.values).filter((v) => Number.isFinite(v));
@@ -72,7 +72,7 @@ function drawLineChart(canvas, labels, series, opts = {}) {
         const y = yOf(t);
         ctx.beginPath(); ctx.moveTo(pad.left, y); ctx.lineTo(W - pad.right, y); ctx.stroke();
         ctx.textAlign = "right";
-        ctx.fillText(String(Math.round(t * 100) / 100), pad.left - 6, y + 4);
+        ctx.fillText((opts.formatY ? opts.formatY(t) : String(Math.round(t * 100) / 100)), pad.left - 6, y + 4);
     }
     if (opts.yLabel) {
         ctx.save(); ctx.translate(14, pad.top + ph / 2); ctx.rotate(-Math.PI / 2);
@@ -116,6 +116,7 @@ function drawLineChart(canvas, labels, series, opts = {}) {
         });
     });
 
+    if (opts.legend === false) return;
     // 图例
     ctx.font = "12px sans-serif";
     let lx = pad.left + 4;
@@ -141,16 +142,21 @@ function drawBarChart(canvas, labels, values, opts = {}) {
     const pw = W - pad.left - pad.right, ph = H - pad.top - pad.bottom;
     const color = opts.color || "#4da3ff";
 
-    let vmax = Math.max(...values, 0);
-    vmax = vmax <= 0 ? 1 : vmax * 1.15;
+    const min = Math.min(...values, 0);
+    const max = Math.max(...values, 0);
+    const margin = (max - min) * 0.15 || 1;
+    const vmin = min < 0 ? min - margin : 0;
+    const vmax = max > 0 || min === 0 ? max + margin : 0;
+    const yOf = (v) => pad.top + ph * (1 - (v - vmin) / (vmax - vmin));
+    const zero = yOf(0);
     const bw = pw / Math.max(1, values.length);
 
     _frame(ctx, W, H, pad);
 
     // Y 刻度
     ctx.font = "11px sans-serif"; ctx.fillStyle = "#8a93a6";
-    for (const t of _niceTicks(0, vmax, 4)) {
-        const y = pad.top + ph * (1 - t / vmax);
+    for (const t of _niceTicks(vmin, vmax, 4)) {
+        const y = yOf(t);
         ctx.strokeStyle = "#232b38";
         ctx.beginPath(); ctx.moveTo(pad.left, y); ctx.lineTo(W - pad.right, y); ctx.stroke();
         ctx.textAlign = "right";
@@ -162,13 +168,13 @@ function drawBarChart(canvas, labels, values, opts = {}) {
     }
 
     values.forEach((v, i) => {
-        const bh = ph * (v / vmax);
+        const y = yOf(v);
         const x = pad.left + bw * i + bw * 0.15;
         ctx.fillStyle = color;
-        ctx.fillRect(x, pad.top + ph - bh, bw * 0.7, bh);
+        ctx.fillRect(x, Math.min(zero, y), bw * 0.7, Math.abs(zero - y));
         if (values.length <= 20) {          // 数量不多时标注数值
             ctx.fillStyle = "#e8e8ea"; ctx.textAlign = "center";
-            ctx.fillText(String(v), x + bw * 0.35, pad.top + ph - bh - 4);
+            ctx.fillText(String(v), x + bw * 0.35, y + (v < 0 ? 12 : -4));
         }
         ctx.fillStyle = "#8a93a6"; ctx.textAlign = "center";
         const skip = Math.ceil(labels.length / 16);

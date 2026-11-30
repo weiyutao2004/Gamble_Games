@@ -1,13 +1,13 @@
-"""二十一点策略对比模拟器（研究用，v2：完整基本策略 + Double）。
+"""二十一点策略对比模拟器（研究用，v2：简化基本策略 + Double）。
 
 轻量回合模拟（不走 Blackjack 类的 session 多步机制）：
-- 6 副牌，牌堆 <20 张时重洗（与线上游戏一致的牌堆规模）；
+- 6 副牌，每局重新洗牌，策略在每局共用相同的初始牌序；
 - 庄家规则与线上一致：点数 <17 一律补牌（软 17 也停）；
 - 结算与线上一致：天然 BJ 3:2、普通胜 1:1、平局退注；
 - 支持玩家 Double（首两张时追加等额押注、只摸一张后强制停牌）。
 
 策略：
-    basic      完整基本策略（硬牌/软牌 + Double 决策，按庄家明牌分档）
+    basic      简化基本策略（硬牌/软牌 + Double 决策，按庄家明牌分档）
     stand_17   点数 >=17 才停（无 double）
     stand_16   点数 >=16 才停（无 double）
     never_bust 一到 12 点就停（绝不主动爆牌，无 double）
@@ -18,7 +18,7 @@ from ..rng import RNG
 STRATEGIES = ["basic", "stand_17", "stand_16", "never_bust"]
 
 STRATEGY_NAMES = {
-    "basic": "基本策略(含Double)",
+    "basic": "简化基本策略（含加倍）",
     "stand_17": "≥17 停牌",
     "stand_16": "≥16 停牌",
     "never_bust": "绝不爆牌(≥12停)",
@@ -68,13 +68,14 @@ def player_action(hand, dealer_up, strategy: str, can_double: bool = False) -> s
                 if can_double and up in (3, 4, 5, 6):
                     return "double"
                 return "stand" if up in (2, 7, 8) else "hit"
-            if can_double and up in (4, 5, 6):
+            min_up = {13: 5, 14: 5, 15: 4, 16: 4, 17: 3}.get(total, 7)
+            if can_double and min_up <= up <= 6:
                 return "double"
             return "hit"
         # 硬牌基本策略
         if total >= 17:
             return "stand"
-        if can_double and total == 11:
+        if can_double and total == 11 and up != 11:
             return "double"
         if can_double and total == 10 and 2 <= up <= 9:
             return "double"
@@ -101,12 +102,10 @@ def _play_round(strategy: str, deck: Deck, bet: int = 10):
     wagered = bet
 
     # 天然黑杰克
-    if is_blackjack(player) or is_blackjack(dealer):
-        if is_blackjack(player) and is_blackjack(dealer):
+    if is_blackjack(player):
+        if is_blackjack(dealer):
             return False, True, False, bet, wagered
-        if is_blackjack(player):
-            return True, False, False, bet + (bet * 3) // 2, wagered   # 3:2
-        return False, False, False, 0, wagered
+        return True, False, False, bet + (bet * 3) // 2, wagered
 
     can_double = len(player) == 2
     busted = False
@@ -124,8 +123,8 @@ def _play_round(strategy: str, deck: Deck, bet: int = 10):
             busted = True
             break
 
-    if busted:
-        return False, False, True, 0, wagered
+    if busted or is_blackjack(dealer):
+        return False, False, busted, 0, wagered
 
     # 庄家补牌（与线上规则一致：<17 补，软 17 也停）
     while blackjack_value(dealer) < DEALER_HIT_UNTIL:
@@ -142,38 +141,40 @@ def _play_round(strategy: str, deck: Deck, bet: int = 10):
 def compare_strategies(n=20000, bet=10, seed=None):
     """四种策略在同一随机流下各跑 n 局，返回对比数据（含方差与95%CI）。"""
     n = int(n)
+    seed = seed if seed is not None else RNG().randint(0, 2**31 - 1)
+    # JSON query parameters carry a string, so both implicit and supplied seeds use that type.
+    seed = str(seed)
+    rng = RNG(seed)
+    deck = Deck(decks=6, rng=rng)
+    order = deck.cards.copy()
+    totals = {strategy: dict(wins=0, pushes=0, busts=0, wagered=0, net=0, squares=0)
+              for strategy in STRATEGIES}
+    for _ in range(n):
+        rng.shuffle(order)
+        for strategy, stats in totals.items():
+            deck.cards = order.copy()
+            won, push, busted, amount, wagered = _play_round(strategy, deck, bet)
+            net = amount - wagered
+            stats["wins"] += won
+            stats["pushes"] += push
+            stats["busts"] += busted
+            stats["wagered"] += wagered
+            stats["net"] += net
+            stats["squares"] += net * net
+
     results = []
-    for strat in STRATEGIES:
-        rng = RNG(seed)
-        deck = Deck(decks=6, rng=rng)
-        wins = pushes = busts = 0
-        total_amount = 0
-        total_wagered = 0
-        nets = []
-        for _ in range(n):
-            if len(deck.cards) < 20:
-                deck = Deck(decks=6, rng=rng)
-            won, push, busted, amount, wagered = _play_round(strat, deck, bet)
-            wins += won
-            pushes += push
-            busts += busted
-            total_amount += amount
-            total_wagered += wagered
-            nets.append(amount - wagered)
-        avg_return = total_amount / n
-        avg_wagered = total_wagered / n
-        mean = sum(nets) / n
-        var = sum((x - mean) ** 2 for x in nets) / (n - 1) if n > 1 else 0.0
+    for strat, stats in totals.items():
+        ev = stats["net"] / n
+        var = (n * stats["squares"] - stats["net"] ** 2) / (n * (n - 1)) if n > 1 else 0.0
         std = var ** 0.5
         ci95 = 1.96 * std / (n ** 0.5)
-        ev = avg_return - avg_wagered                  # 每局平均净收益
         results.append({
             "strategy": strat,
             "name": STRATEGY_NAMES[strat],
-            "win_rate": round(wins / n, 4),
-            "push_rate": round(pushes / n, 4),
-            "bust_rate": round(busts / n, 4),
-            "avg_wagered": round(avg_wagered, 2),
+            "win_rate": round(stats["wins"] / n, 4),
+            "push_rate": round(stats["pushes"] / n, 4),
+            "bust_rate": round(stats["busts"] / n, 4),
+            "avg_wagered": round(stats["wagered"] / n, 2),
             "avg_ev": round(ev, 4),
             "ev_std": round(std, 2),
             "ev_ci95": round(ci95, 4),
@@ -183,6 +184,6 @@ def compare_strategies(n=20000, bet=10, seed=None):
         "n": n,
         "bet": bet,
         "seed": seed,
-        "note": "6副牌、庄家<17补牌(软17停)、天然BJ 3:2；basic 含 Double，不含 split。",
+        "note": "每局重洗 6 副牌，四种策略共用该局牌序。庄家软 17 停牌，天然 Blackjack 赔 3:2。简化基本策略允许加倍。",
         "results": results,
     }

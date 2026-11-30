@@ -1051,12 +1051,21 @@ def _finalize(player, game_id, state: dict):
 # ---------------------------------------------------------------------------
 # 研究模块：概率论与胜率（解析期望 / 赌徒破产 / 蒙特卡洛）
 # ---------------------------------------------------------------------------
+_RESEARCH_TOOLS = {
+    "baccarat_compare", "videopoker_holds", "blackjack_actions", "holdem_dealer",
+    "five_card_odds", "slot_probabilities", "distribution_risk",
+}
+_RESEARCH_WORK = _RESEARCH_TOOLS | {
+    "simulate", "bj_strategy", "streaks", "videopoker_sim", "holdem_equity", "kelly_experiment",
+}
+
+
 @bp.get("/api/research/<topic>")
 def api_research(topic):
     denied = _research_access_error()
     if denied:
         return denied
-    if (topic not in ("simulate", "bj_strategy", "streaks", "videopoker_sim")
+    if (topic not in _RESEARCH_WORK
             or current_app.config.get("RESEARCH_ROUND_LIMIT") is None):
         response = _research_response(topic)
     else:
@@ -1088,7 +1097,43 @@ def invalid_game_input(error):
 def _research_response(topic):
     from ..research import house_table, gamblers_ruin, simulate, strategy_compare, streaks, videopoker_analysis
 
-    cap = current_app.config.get("RESEARCH_ROUND_LIMIT", 5_000_000)
+    limit = current_app.config.get("RESEARCH_ROUND_LIMIT")
+    cap = 5_000_000 if limit is None else limit
+    if topic in _RESEARCH_TOOLS:
+        try:
+            data = _play_research_topic(topic, cap)
+        except (_BadArg, ValueError) as exc:
+            return jsonify({"ok": False, "error": str(exc)}), 400
+        return jsonify({"ok": True, "data": data})
+    if topic in ("holdem_equity", "kelly_experiment"):
+        from ..research.holdem_equity import call_equity
+        from ..research.kelly_experiment import experiment
+
+        try:
+            if topic == "holdem_equity":
+                cards = [request.args.get(key, "") for key in ("hero", "opponent", "board")]
+                if any(len(value) > 360 for value in cards):
+                    raise _BadArg("牌面输入过长。")
+                data = call_equity(
+                    *cards, _num_arg("pot", 150, 0, 1_000_000_000, cast=float),
+                    _num_arg("call", 50, 0, 1_000_000_000, cast=float),
+                )
+            else:
+                data = experiment(
+                    estimated_win=_num_arg("estimated_win", .52, 0, 1, cast=float),
+                    actual_win=_num_arg("actual_win", .50, 0, 1, cast=float),
+                    estimated_push=_num_arg("estimated_push", 0, 0, 1, cast=float),
+                    actual_push=_num_arg("actual_push", 0, 0, 1, cast=float),
+                    payout=_num_arg("payout", 1, .000001, 100, cast=float),
+                    bankroll=_num_arg("bankroll", 1000, .01, 1_000_000_000, cast=float),
+                    fixed=_num_arg("fixed", .02, 0, 1, cast=float),
+                    rounds=_num_arg("rounds", 200, 1, 500),
+                    paths=_num_arg("paths", 200, 1, 500),
+                    seed=_num_arg("seed", None, 0, 2**32 - 1),
+                )
+        except (_BadArg, ValueError) as exc:
+            return jsonify({"ok": False, "error": str(exc)}), 400
+        return jsonify({"ok": True, "data": data})
     if topic == "house_edge":
         return jsonify({"ok": True, "data": house_table()})
     if topic == "gamblers_ruin":
@@ -1111,10 +1156,13 @@ def _research_response(topic):
         seed = request.args.get("seed")
         # 从 query 读下注选项（不同游戏键不同，前端传对应键即可）
         options = {}
-        for key in ("kind", "value", "pick"):
+        for key in ("kind", "value", "pick", "variant"):
             if request.args.get(key) is not None:
                 options[key] = request.args.get(key)
-        return jsonify({"ok": True, "data": simulate(game_id, options, n=n, bet=bet, seed=seed)})
+        result = simulate(game_id, options, n=n, bet=bet, seed=seed)
+        if "error" in result:
+            return jsonify({"ok": False, "error": result["error"]}), 400
+        return jsonify({"ok": True, "data": result})
     if topic == "bj_strategy":
         try:
             n = _num_arg("n", 20000, 1, min(cap, 200_000))
@@ -1130,10 +1178,13 @@ def _research_response(topic):
             return jsonify({"ok": False, "error": str(exc)}), 400
         seed = request.args.get("seed")
         options = {}
-        for key in ("kind", "value"):
+        for key in ("kind", "value", "pick", "variant"):
             if request.args.get(key) is not None:
                 options[key] = request.args.get(key)
-        return jsonify({"ok": True, "data": streaks(game_id, options, n=n, seed=seed)})
+        result = streaks(game_id, options, n=n, seed=seed)
+        if "error" in result:
+            return jsonify({"ok": False, "error": result["error"]}), 400
+        return jsonify({"ok": True, "data": result})
     if topic == "kelly":
         from ..research.analytic import kelly_fraction
         try:
@@ -1160,6 +1211,47 @@ def _research_response(topic):
             return jsonify({"ok": False, "error": result["error"]}), 400
         return jsonify({"ok": True, "data": result})
     return jsonify({"ok": False, "error": "未知研究主题"}), 404
+
+
+def _play_research_topic(topic, cap):
+    from ..research.baccarat_compare import baccarat_compare
+    from ..research.distribution_risk import distribution_experiment, parse_distribution
+    from ..research.hand_decisions import (
+        blackjack_actions, five_card_odds, slot_probabilities, ultimate_holdem, video_poker_holds,
+    )
+
+    def text_arg(name, maximum=120):
+        value = request.args.get(name, "")
+        if len(value) > maximum:
+            raise _BadArg("输入过长。")
+        return value
+
+    if topic == "videopoker_holds":
+        return video_poker_holds(text_arg("hand"), _num_arg("full_house", None, 0, 100),
+                                _num_arg("flush", None, 0, 100))
+    if topic == "blackjack_actions":
+        return blackjack_actions(text_arg("hand"), text_arg("dealer"), _num_arg("bet", 10, 10, 1_000_000))
+
+    seed = _num_arg("seed", None, 0, 2**32 - 1)
+    if topic == "holdem_dealer":
+        ante = _num_arg("bet", 10, 10, 1_000_000)
+        return ultimate_holdem(text_arg("hand"), text_arg("board"), ante, _num_arg("trips", 0, 0, ante),
+                               _num_arg("samples", min(cap, 2000), 1, min(cap, 5000)), seed)
+    if topic == "five_card_odds":
+        return five_card_odds(text_arg("hand"), _num_arg("samples", min(cap, 10000), 1, min(cap, 25000)), seed)
+    if topic == "slot_probabilities":
+        return slot_probabilities(_num_arg("samples", min(cap, 5000), 1, min(cap, 10000)), seed)
+
+    rounds = _num_arg("rounds", 200, 1, 500)
+    paths = _num_arg("paths", 200, 1, 500)
+    if topic == "baccarat_compare":
+        return baccarat_compare(text_arg("pick") or "banker", _num_arg("bet", 20, 10, 1_000_000),
+                                _num_arg("bankroll", 1000, 10, 1_000_000_000), rounds, paths, seed)
+    return distribution_experiment(
+        parse_distribution(text_arg("distribution", 4800)),
+        _num_arg("bankroll", 1000, .01, 1_000_000_000, cast=float),
+        _num_arg("fixed", .02, 0, 1, cast=float), rounds, paths, seed,
+    )
 
 
 def _record(player, game_id, wagered, returned):
