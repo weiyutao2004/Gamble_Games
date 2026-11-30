@@ -2,7 +2,7 @@
 
 设计要点
 --------
-1. 一张牌桌 = 一个 game id + 一个「公共」游戏实例（公共随机源）。
+1. 一张牌桌 = 一个 table id + 一个「公共」游戏实例（公共随机源）。
    一局只调用一次 game.run_round()，全桌共享同一副牌/同一把骰子/同一个号码，
    因此是真正的"同桌"，而不是各玩各的。
 2. 服务端状态机（唯一真相来源），按固定节奏循环：
@@ -62,13 +62,12 @@ def _phase_seconds(phase: str) -> float:
 class Table:
     """一张公共牌桌：状态机 + 本窗口下注记录 + 最近一局结果。"""
 
-    def __init__(self, gid: str, game, at: float):
-        self.gid = gid
+    def __init__(self, tid: str, game, at: float):
         self.game = game                       # 该桌专用实例（公共随机源）
-        self.name = f"{game.name} · 公共桌"
+        self.gid = game.id
+        self.identity = {"tid": tid, "gid": self.gid, "name": f"{game.name} · 公共桌", **game.table_identity()}
         self.min_bet = game.min_bet
         self.max_bet = game.max_bet
-        self.note = getattr(game, "table_note", "")
         self.round_no = 0                      # 已开出的局数（只有真正开牌才 +1）
         self.phase = "betting"
         self.deadline = at + config.TABLE_BETTING_SECONDS
@@ -166,11 +165,12 @@ class TableManager:
         """
         at = now()
         with self._lock:
-            for gid, proto in get_registry().items():
+            for proto in get_registry().values():
                 if not getattr(proto, "table_ready", False):
                     continue
-                if gid not in self._tables:
-                    self._tables[gid] = Table(gid, type(proto)(seed=proto._seed), at)
+                for tid, options in proto.table_configurations().items():
+                    if tid not in self._tables:
+                        self._tables[tid] = Table(tid, type(proto)(seed=proto._seed, **options), at)
             return dict(self._tables)
 
     def get(self, tid: str):
@@ -199,10 +199,7 @@ class TableManager:
         for table in tables:
             with state_lock:
                 rows.append({
-                    "tid": table.gid,
-                    "gid": table.gid,
-                    "name": table.name,
-                    "note": table.note,
+                    **table.identity,
                     "min_bet": table.min_bet,
                     "max_bet": table.max_bet,
                     "picks": table.game.table_picks(),
@@ -214,7 +211,7 @@ class TableManager:
                     "bettors": len(table.bets),
                     "total_bet": table.total_bet(),
                 })
-        rows.sort(key=lambda r: r["gid"])
+        rows.sort(key=lambda r: r["tid"])
         return rows
 
     # ---------------- 轮询：完整状态 ----------------
@@ -242,10 +239,7 @@ class TableManager:
                 })
 
             table_view = {
-                "tid": table.gid,
-                "gid": table.gid,
-                "name": table.name,
-                "note": table.note,
+                **table.identity,
                 "min_bet": table.min_bet,
                 "max_bet": table.max_bet,
                 "picks": picks,

@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>{{ _("🎰 赌场游戏模拟器（纯学习娱乐）") }}</title>
     <link href="{{ url_for('static', filename='vendor/bootstrap/css/bootstrap.min.css') }}" rel="stylesheet">
-    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}?v=5">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}?v=6">
 </head>
 <body>
 
@@ -176,14 +176,14 @@
     </div>
 </div>
 
-{% if ui_lang == "en" %}<script src="{{ url_for('english_script') }}"></script>{% endif %}
+{% if ui_lang == "en" %}<script src="{{ url_for('english_script', v=4) }}"></script>{% endif %}
 <script src="{{ url_for('static', filename='js/locale.js') }}?v=1"></script>
 <script src="{{ url_for('static', filename='vendor/bootstrap/js/bootstrap.bundle.min.js') }}"></script>
 <script src="{{ url_for('static', filename='js/animation.js') }}?v=1"></script>
-<script src="{{ url_for('static', filename='js/main.js') }}?v=10"></script>
-<script src="{{ url_for('static', filename='js/games.js') }}?v=10"></script>
-<script src="{{ url_for('static', filename='js/table.js') }}?v=10"></script>
-<script src="{{ url_for('static', filename='js/room.js') }}?v=10"></script>
+<script src="{{ url_for('static', filename='js/main.js') }}?v=12"></script>
+<script src="{{ url_for('static', filename='js/games.js') }}?v=11"></script>
+<script src="{{ url_for('static', filename='js/table.js') }}?v=11"></script>
+<script src="{{ url_for('static', filename='js/room.js') }}?v=12"></script>
 <script src="{{ url_for('static', filename='js/charts.js') }}?v=2"></script>
 <script src="{{ url_for('static', filename='js/research.js') }}?v=10"></script>
 </body>

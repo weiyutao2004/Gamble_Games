@@ -140,7 +140,12 @@ const gameRenderers = {};
 
 /* ============ 百家乐：闲1->庄1->闲2->庄2 ->(补牌)-> 结果 ============ */
 gameRenderers.baccarat = (ctl) => {
+    ctl.game = { ...ctl.game };
     const panel = oneShotPanel(ctl);
+    const variants = ctl.game.variants;
+    const commonRules = ctl.game.rules.slice(0, -1);
+    const [payoutTitle, [, tieRule]] = ctl.game.rules.at(-1);
+    let variant = variants.find((item) => item.id === ctl.variantId) || variants[0];
     let pick = "player";
 
     // 过程区：建立 庄/闲 两个牌区
@@ -161,17 +166,44 @@ gameRenderers.baccarat = (ctl) => {
         box.append(el("div", { class: "mini-row", text: tr`庄家 ${d.banker_cards.join(" ")}  →  ${d.banker_total} 点` }));
     };
 
-    panel.append(el("p", { class: "mb-1 small text-secondary", text: tr("押哪一方？（按发牌顺序逐张亮牌）") }));
-    panel.append(chipGroup([
-        { val: "player", label: tr("闲 1:1") },
-        { val: "banker", label: tr("庄 0.95:1") },
-        { val: "tie", label: tr("和 8:1") },
-    ], (v) => { pick = v; }, "player"));
-    panel.append(el("button", { class: "btn btn-warning mt-2", text: tr("🚀 开牌"), onClick: () => runGame(ctl, { pick }) }));
-    // 多人模式入口：同一局牌面，全桌共享结果
-    panel.append(el("div", { class: "mt-2" },
-        el("button", { class: "btn btn-sm btn-outline-info", text: tr("👥 加入多人牌桌（与其他在线玩家同桌下注）"),
-            onClick: () => switchTable("baccarat") })));
+    const chips = el("div");
+    const note = el("p", { class: "small text-secondary mb-2" });
+    const select = el("select", { id: "baccarat-variant", class: "form-select form-select-sm w-auto", onChange: () => {
+        variant = variants.find((item) => item.id === select.value);
+        ctl.resetZones();
+        ctl.resultArea.innerHTML = "";
+        updateVariant();
+    } }, ...variants.map((item) => el("option", { value: item.id, text: item.name })));
+    select.value = variant.id;
+
+    const deal = el("button", { class: "btn btn-warning", text: tr("🚀 开牌"), onClick: async () => {
+        deal.disabled = select.disabled = true;
+        try {
+            await runGame(ctl, { pick, variant: variant.id });
+        } finally {
+            deal.disabled = select.disabled = false;
+            ctl.showSpinner(false);
+        }
+    } });
+    panel.insertBefore(el("div", { class: "mt-3" },
+        el("div", { class: "d-flex align-items-center gap-2 flex-wrap mb-2" },
+            el("label", { for: "baccarat-variant", text: tr("百家乐规则") }), select),
+        note, chips,
+        el("div", { class: "d-flex align-items-center gap-2 flex-wrap mt-2" }, deal,
+            el("button", { class: "btn btn-sm btn-outline-info", text: tr("前往同规则的多人桌"),
+                onClick: () => switchTable(variant.table_id) }))),
+    ctl.processArea);
+    updateVariant();
+
+    function updateVariant() {
+        ctl.game.payouts = variant.payouts;
+        ctl.game.rules = [...commonRules, [payoutTitle, [variant.note, tieRule]]];
+        panel.querySelector(".payout-list").textContent =
+            tr("赔率：") + variant.payouts.map(([name, odds]) => `${name} ${odds}`).join(" · ");
+        note.textContent = variant.note;
+        const items = Object.entries(variant.picks).map(([val, label]) => ({ val, label }));
+        chips.replaceChildren(chipGroup(items, (value) => { pick = value; }, pick));
+    }
 };
 
 /* ============ 骰宝：摇盅 -> 三颗骰子逐个 -> 结果 ============ */

@@ -191,7 +191,7 @@ function applyRoomState(ctl, st) {
     tickRoomCountdown(ctl);
     renderRoomSeats(ctl, r);
     renderBoard(ctl, r);
-    renderMine(ctl, r);
+    renderRoomMine(ctl, r);
     renderActions(ctl, r);
     renderRoomRecords(ctl, r);
 }
@@ -201,7 +201,10 @@ function formatRoomChips(value) {
 }
 
 function renderRoomSeats(ctl, r) {
-    const view = JSON.stringify([r.me.seat, r.me.seated, r.max_seats, r.seats]);
+    const result = r.last_result;
+    const revealed = r.phase === "showdown" && result?.showdown && result.hand_no === r.hand_no
+        ? (result.players || []) : [];
+    const view = JSON.stringify([r.me.seat, r.me.seated, r.max_seats, r.seats, revealed]);
     if (ctl.seatView === view) return;
     ctl.seatView = view;
     const count = r.max_seats || 6;
@@ -215,6 +218,8 @@ function renderRoomSeats(ctl, r) {
         (a.seat - start + count) % count - (b.seat - start + count) % count);
     const byPosition = new Map(players.map((seat, i) =>
         [positions[Math.round(i * count / players.length)], seat]));
+    const revealedBySeat = new Map(revealed.filter((player) => player.cards?.length)
+        .map((player) => [player.seat, player]));
     for (let i = 0; i < ctl.seatNodes.length; i++) {
         const position = ROOM_SEAT_POSITIONS[i];
         const node = ctl.seatNodes[i];
@@ -236,15 +241,25 @@ function renderRoomSeats(ctl, r) {
             player.folded ? tr("已弃牌") : player.all_in ? tr("全下") : !player.online ? tr("离线") :
             player.last_action || (player.in_hand ? tr("在局中") : tr("等待中"));
         const tags = [mine && tr("你"), ...markers].filter(Boolean);
+        const showdown = revealedBySeat.get(player.seat);
+        const holeCards = showdown?.username === player.username && !player.folded
+            ? renderShowdownCards(showdown) : null;
         node.append(...[
             el("div", { class: "poker-seat-name", title: player.username, text: player.username }),
             el("div", { class: "poker-seat-chips", text: tr`筹码 ${formatRoomChips(player.stack)}` }),
             tags.length ? el("div", { class: "poker-seat-tags", text: tags.join(" · ") }) : null,
             player.street_bet ? el("div", { class: "poker-seat-bet", text: tr`本街 ${formatRoomChips(player.street_bet)}` }) : null,
             status ? el("div", { class: "poker-seat-status", text: status }) : null,
-            player.revealed?.length ? el("div", { class: "poker-seat-reveal", text: player.revealed.join(" ") }) : null
+            holeCards
         ].filter(Boolean));
     }
+}
+
+function renderShowdownCards(player) {
+    const cards = el("div", { class: "poker-seat-reveal", role: "group", "aria-label": tr("亮出的底牌") });
+    for (const card of player.cards) dealCardInto(cards, card);
+    return el("div", {}, cards,
+        player.hand ? el("div", { class: "poker-showdown-rank", text: player.hand }) : null);
 }
 
 function renderBoard(ctl, r) {
@@ -261,7 +276,7 @@ function renderBoard(ctl, r) {
     });
 }
 
-function renderMine(ctl, r) {
+function renderRoomMine(ctl, r) {
     const m = r.me;
     const cardKey = `${r.hand_no}|${m.cards?.join("|") || ""}`;
     if (ctl.holeKey !== cardKey) {

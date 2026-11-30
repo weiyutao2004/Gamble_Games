@@ -149,6 +149,18 @@ python tests/http_smoke_tables.py  # 多人牌桌真 HTTP 冒烟（waitress + �
 
 ## 多人牌桌（同桌下注）
 
+### 百家乐规则选择
+
+单人百家乐可在发牌前选择规则。多人大厅为每种规则提供一张固定公共桌，三张桌分别发牌、结算并记录历史。
+
+| 规则 | 庄注获胜时 |
+| --- | --- |
+| 标准版 | 赔 0.95:1，收取 5% 佣金 |
+| EZ Baccarat | 通常赔 1:1。庄家以三张牌拿 7 点获胜时，庄注退本 |
+| 免佣版 | 通常赔 1:1。庄家以 6 点获胜时赔 0.5:1，奖励按整数积分向下取整 |
+
+三种规则都保留庄、闲、和三个押注项。闲胜赔 1:1，和注赔 8:1，遇和局时庄、闲注退本。概率研究的百家乐表使用标准规则。单人 API 可通过 `options.variant` 传入 `standard`、`ez` 或 `no_commission`，省略时使用标准版。
+
 左侧菜单的「👥 多人牌桌」分组列出可同桌的游戏（百家乐 / 骰宝 / 轮盘）。同一游戏也保留单人模式，两边互不影响、可同时使用。
 
 ### 玩法与资金流
@@ -306,19 +318,20 @@ Gamblev4/
 | POST | `/api/loan/default` | 对最早一笔未结清借款触发违约 |
 | GET  | `/api/admin/overview` | ★ 管理面板汇总卡片 |
 | GET  | `/api/admin/users` | ★ 全部账号 + 存档明细 |
+| POST | `/api/admin/users/<u>/research-access` | ★ 开放或撤销普通玩家的概率研究权限（JSON 的 `enabled` 为布尔值） |
 | POST | `/api/admin/users/<u>/role` | ★ 提权 / 降级（JSON: `role` = `admin` \| `player`） |
 | POST | `/api/admin/users/<u>/inject` | ★★ 注资（**仅超级管理员**；JSON: `amount` 正整数；赌场账户等额减少，须归还） |
 | POST | `/api/admin/users/<u>/reset` | ★ 重置积分统计 + 清空借款/注资 + 丢弃进行中对局与牌桌未结算注（超管行 400） |
 | DELETE | `/api/admin/users/<u>/save` | ★ 删除存档（保留账号，下次登录重新发放初始积分） |
 | DELETE | `/api/admin/users/<u>` | ★ 删除账号（连带存档与借款） |
 | GET  | `/api/leaderboard` | 全服排行榜（按净收益排序；有未归还注资者**整体后置**；庄家不参与） |
-| GET  | `/api/tables` | 👥 牌桌大厅：可同桌游戏各一张公共桌（阶段/倒计时/在线数） |
+| GET  | `/api/tables` | 👥 牌桌大厅（阶段/倒计时/在线数），百家乐含三个规则固定的子桌 |
 | GET  | `/api/tables/<tid>` | 👥 牌桌状态（前端 ~0.8s 轮询：阶段/座位表/我的注/开牌 steps/各家结算/历史） |
 | POST | `/api/tables/<tid>/bet` | 👥 牌桌下注 / 改注（仅下注窗口内；改注先退旧注再扣新注） |
 | POST | `/api/tables/<tid>/withdraw` | 👥 撤回本轮下注（押金原额退回） |
 | POST | `/api/tables/<tid>/leave` | 👥 离桌（已下的注仍然有效，开牌时照常结算） |
 | GET  | `/api/rooms` | ♠ 德州扑克房间大厅（盲注/买入上下限/座位数/阶段） |
-| GET  | `/api/rooms/<rid>` | ♠ 房间状态（前端 ~0.8s 轮询：阶段/公共牌/底池/座位/我的手牌/行动倒计时/日志；**他人的底牌不下发**） |
+| GET  | `/api/rooms/<rid>` | ♠ 房间状态（前端约每 0.8 秒轮询）。摊牌前只显示自己的底牌，摊牌时亮出未弃牌玩家的两张底牌。 |
 | POST | `/api/rooms/<rid>/sit` | ♠ 买入入座（JSON: `buyin`；积分 → 筹码，手牌进行中也可入座下一手） |
 | POST | `/api/rooms/<rid>/leave` | ♠ 离桌（正参与一手时先弃牌，筹码在本手结束后兑现回积分） |
 | POST | `/api/rooms/<rid>/act` | ♠ 行动（JSON: `action` = `fold\|check\|call\|bet\|raise\|allin`，`amount` = 本街要加到的总投入） |
@@ -329,7 +342,7 @@ Gamblev4/
 | GET  | `/api/research/streaks` | 连败长度分布统计（query: `game`, `n`, 可选 `kind`/`value`） |
 | GET  | `/api/research/kelly` | 凯利公式下注比例（query: `p`, `payout`：满/半凯利、是否有优势） |
 
-> **登录与权限**：`/api/games`、`/api/leaderboard`、`/api/research/*` 为公开接口；其余接口都需要登录（未登录返回 **401** + `auth: false`），`/api/admin/*` 与 `/admin` 另需管理员权限（返回 **403**），其中 `/api/admin/users/<u>/inject` **仅超级管理员**（普通管理员也返回 403）。
+> **登录与权限**：`/api/games` 和 `/api/leaderboard` 为公开接口。账号验证以外的受保护接口在未登录时返回 **401**。管理接口、超级管理员注资接口及概率研究接口会检查相应权限，权限不足返回 **403**。
 >
 > **破产保护**：破产状态下调用任意 `/api/games/<gid>/play` 会返回 400「请先偿还部分欠款」。
 
@@ -363,6 +376,8 @@ Gamblev4/
 ---
 
 ## 📊 概率研究模块（学习向）
+
+普通玩家默认无法访问。管理员和超级管理员可在管理面板的「概率研究权限」列为每个玩家授权或撤销。管理员角色自带访问权限。玩家刷新页面后可看到更新后的菜单，接口权限即时生效。
 
 侧栏「📊 概率研究」入口，三个标签页，纯研究、不影响积分：
 

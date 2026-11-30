@@ -52,12 +52,13 @@
                             <th class="text-end">{{ _("胜率") }}</th>
                             <th class="text-end">{{ _("净收益") }}</th>
                             <th class="text-center">{{ _("状态") }}</th>
+                            <th class="text-center">{{ _("概率研究权限") }}</th>
                             <th class="text-center">{{ _("注资操作") }}</th>
                             <th class="text-center">{{ _("操作") }}</th>
                         </tr>
                     </thead>
                     <tbody id="users-body">
-                        <tr><td colspan="13" class="text-secondary small">{{ _("加载中……") }}</td></tr>
+                        <tr><td colspan="14" class="text-secondary small">{{ _("加载中……") }}</td></tr>
                     </tbody>
                 </table>
             </div>
@@ -71,9 +72,9 @@
 <div class="toast-container position-fixed top-0 end-0 p-3" id="toast-area"></div>
 <div id="fatal-bar" class="alert alert-danger m-3 py-2" style="display:none"></div>
 
-{% if ui_lang == "en" %}<script src="{{ url_for('english_script') }}"></script>{% endif %}
+{% if ui_lang == "en" %}<script src="{{ url_for('english_script', v=4) }}"></script>{% endif %}
 <script src="{{ url_for('static', filename='js/locale.js') }}?v=1"></script>
 <script src="{{ url_for('static', filename='vendor/bootstrap/js/bootstrap.bundle.min.js') }}"></script>
-<script src="{{ url_for('static', filename='js/admin.js') }}?v=10"></script>
+<script src="{{ url_for('static', filename='js/admin.js') }}?v=11"></script>
 </body>
 </html>

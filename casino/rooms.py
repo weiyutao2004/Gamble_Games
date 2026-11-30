@@ -281,7 +281,8 @@ class PokerRoom:
         if seat.in_hand():
             seat.leaving = True
             self._log(f"{username} 请求离桌（本手结束后兑现）")
-            self._fold_out(idx, at)
+            if self.phase in STREETS:
+                self._fold_out(idx, at)
             return 0
         return self._cash_out(idx)
 
@@ -765,7 +766,7 @@ class PokerRoom:
         """单个座位的展示数据。
 
         隐私要点：**只有自己**能看到自己的底牌；别人的底牌只给张数，
-        摊牌阶段由 revealed（最强的 5 张）亮出。
+        摊牌阶段的座位 revealed 是最强的 5 张，结算记录另提供实际亮出的两张底牌。
         """
         seat = self.seats[idx]
         if seat is None:

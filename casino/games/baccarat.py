@@ -7,11 +7,31 @@
 - 押注项：庄 / 闲 / 和：
     闲胜 1:1；庄胜 1:0.95（抽 5% 佣金）；和 8:1；闲与庄在下注"和"之外平局时退还。
 """
+from dataclasses import dataclass
+
 from ..cards import Deck, Card, baccarat_total
 from ..config import BACCARAT_COMMISSION
 from .base import BaseGame, GameError, GameResult, GameStep
 
 COMMISSION = BACCARAT_COMMISSION
+
+
+@dataclass(frozen=True)
+class BaccaratRules:
+    table_id: str
+    name: str
+    banker_odds: str
+    payout_rule: str
+
+
+VARIANTS = {
+    "standard": BaccaratRules("baccarat", "标准版", "0.95:1（抽 5% 佣金）",
+                              "闲胜 1:1；庄胜 0.95:1（抽取 5% 佣金）；和 8:1。"),
+    "ez": BaccaratRules("baccarat-ez", "EZ Baccarat", "1:1（三张牌 7 点胜退本）",
+                        "庄胜通常赔 1:1；庄家用三张牌以 7 点取胜时，庄注退本。闲胜赔 1:1，和赔 8:1。"),
+    "no_commission": BaccaratRules("baccarat-no-commission", "免佣（庄 6 半赔）", "1:1（庄 6 半赔）",
+                                   "庄胜通常赔 1:1；庄家以 6 点取胜时，庄注赔 0.5:1。闲胜赔 1:1，和赔 8:1。"),
+}
 
 
 # 第三者补牌规则 ------------------------------------------------------------------
@@ -48,16 +68,33 @@ class Baccarat(BaseGame):
     name = "百家乐"
     description = "押注庄家或闲家，点数接近 9 的一方获胜；和盘赔 8 倍。"
 
-    def __init__(self, seed=None):
+    def __init__(self, seed=None, variant="standard"):
         super().__init__(seed)
+        self.variant = self._validate_variant(variant)
         self.picks = {"banker": "庄", "player": "闲", "tie": "和"}
 
-    def payouts(self):
+    @staticmethod
+    def _validate_variant(variant):
+        if not isinstance(variant, str) or variant not in VARIANTS:
+            raise GameError("请选择有效的百家乐规则")
+        return variant
+
+    def payouts(self, variant=None):
+        rules = VARIANTS[self.variant if variant is None else variant]
         return [
             ("闲家", "1:1"),
-            ("庄家", "0.95:1（抽 5% 佣金）"),
+            ("庄家", rules.banker_odds),
             ("和局", "8:1"),
         ]
+
+    def get_rules(self):
+        data = super().get_rules()
+        data["variants"] = [
+            {"id": key, "name": rules.name, "table_id": rules.table_id,
+             "note": rules.payout_rule, "picks": self.table_picks(key), "payouts": self.payouts(key)}
+            for key, rules in VARIANTS.items()
+        ]
+        return data
 
     def rules(self):
         return [
@@ -71,7 +108,7 @@ class Baccarat(BaseGame):
                 "否则闲家 0~5 点补第三张、6~7 点停；庄家按“闲家是否补牌及点数”查标准补牌表。",
             ]),
             ("赔付", [
-                "闲胜 1:1；庄胜 0.95:1（抽取 5% 佣金）；和 8:1。",
+                VARIANTS[self.variant].payout_rule,
                 "押庄/闲时若开和，押注退还（不输不赢）。",
             ]),
         ]
@@ -133,22 +170,21 @@ class Baccarat(BaseGame):
             "banker_draw": banker_extra is not None,
         }
 
-    def _settle_result(self, bet: int, pick: str, r: dict) -> GameResult:
+    def _settle_result(self, bet: int, pick: str, r: dict, variant: str) -> GameResult:
         """根据押注与单局结果计算结算（纯计算，不再消费随机数）。"""
         final_p, final_b, winner = r["player_total"], r["banker_total"], r["winner"]
         bet_name = self.picks[pick]
         win_name = self.picks[winner]
 
-        if pick == winner:
+        if pick == winner == "banker":
+            amount, won, message = self._banker_payout(bet, r, variant)
+        elif pick == winner:
             if winner == "tie":
                 amount = bet * 9                     # 8:1，含本金
                 message = f"和局！庄闲各 {final_p} 点，押对 和，赔 8:1"
-            elif winner == "player":
+            else:
                 amount = bet * 2                     # 1:1
                 message = f"闲家 {final_p} 点 胜 庄家 {final_b} 点，押中 闲，赔 1:1"
-            else:
-                amount = bet + int(bet * (1 - COMMISSION))   # 1:0.95，抽水
-                message = f"庄家 {final_b} 点 胜 闲家 {final_p} 点，押中 庄，赔 0.95:1（抽水 5%）"
             won = True
         elif winner == "tie" and pick in ("banker", "player"):
             amount = bet                             # 平局退回押金
@@ -163,6 +199,7 @@ class Baccarat(BaseGame):
         details = {
             "pick": pick,
             "winner": winner,
+            "variant": variant,
             "player_cards": [str(c) for c in r["player_cards"]],
             "banker_cards": [str(c) for c in r["banker_cards"]],
             "player_total": final_p,
@@ -171,26 +208,38 @@ class Baccarat(BaseGame):
         }
         return GameResult(won, amount, bet, message, details)
 
-    def play(self, bet: int, options: dict) -> GameResult:
+    @staticmethod
+    def _banker_payout(bet, round_data, variant):
+        banker, player = round_data["banker_total"], round_data["player_total"]
+        if variant == "standard":
+            amount = bet + int(bet * (1 - COMMISSION))
+            return amount, True, f"庄家 {banker} 点 胜 闲家 {player} 点，押中 庄，赔 0.95:1（抽水 5%）"
+        if variant == "ez" and banker == 7 and len(round_data["banker_cards"]) == 3:
+            return bet, False, "庄家三张牌以 7 点取胜，庄注退本（Dragon 7）"
+        if variant == "no_commission" and banker == 6:
+            return bet + bet // 2, True, "庄家以 6 点取胜，庄注赔 0.5:1"
+        return bet * 2, True, f"庄家 {banker} 点 胜 闲家 {player} 点，押中 庄，赔 1:1"
+
+    def _validate_bet(self, bet, options):
         self._check_bet(bet)
         pick = options.get("pick", "player")
-        if pick not in self.picks:
+        if not isinstance(pick, str) or pick not in self.picks:
             raise GameError("请选择：庄(banker) / 闲(player) / 和(tie)")
-        r = self._run_round()
-        return self._settle_result(bet, pick, r)
+        return pick, self._validate_variant(options.get("variant", self.variant))
+
+    def play(self, bet: int, options: dict) -> GameResult:
+        pick, variant = self._validate_bet(bet, options)
+        return self._settle_result(bet, pick, self._run_round(), variant)
 
     def build_steps(self, bet: int, options: dict) -> tuple:
         """产物：按 闲1->庄1->闲2->庄2->(补牌)->结果 的分步发牌动画。"""
-        self._check_bet(bet)
-        pick = options.get("pick", "player")
-        if pick not in self.picks:
-            raise GameError("请选择：庄(banker) / 闲(player) / 和(tie)")
+        pick, variant = self._validate_bet(bet, options)
 
         r = self._run_round()
         steps = []
         for i, (zone, card) in enumerate(r["order"]):
             steps.append(GameStep(i, "deal", {"zone": zone, "card": str(card)}))
-        final = self._settle_result(bet, pick, r).to_dict()
+        final = self._settle_result(bet, pick, r, variant).to_dict()
         steps.append(GameStep(len(steps), "result", final))
         return steps, final
 
@@ -198,8 +247,22 @@ class Baccarat(BaseGame):
     table_ready = True
     table_note = "同一局牌面供全桌下注：下注窗口结束统一开牌，押中按赔率派彩。"
 
-    def table_picks(self) -> dict:
-        return {"player": "闲 1:1", "banker": "庄 0.95:1", "tie": "和 8:1"}
+    def table_configurations(self):
+        return {rules.table_id: {"variant": key} for key, rules in VARIANTS.items()}
+
+    def table_picks(self, variant=None) -> dict:
+        rules = VARIANTS[self.variant if variant is None else variant]
+        banker = "庄 0.95:1" if rules is VARIANTS["standard"] else f"庄 {rules.banker_odds}"
+        return {"player": "闲 1:1", "banker": banker, "tie": "和 8:1"}
+
+    def table_identity(self):
+        rules = VARIANTS[self.variant]
+        return {
+            "name": f"百家乐 · {rules.name}",
+            "variant": self.variant,
+            "variant_name": rules.name,
+            "note": rules.payout_rule,
+        }
 
     def run_round(self) -> dict:
         """公共牌局：发一次牌，全桌共享（唯一随机数消费点）。"""
@@ -231,4 +294,4 @@ class Baccarat(BaseGame):
     def settle_on(self, round_data: dict, pick: str, bet: int) -> GameResult:
         if pick not in self.picks:
             raise GameError("请选择：庄(banker) / 闲(player) / 和(tie)")
-        return self._settle_result(bet, pick, round_data)
+        return self._settle_result(bet, pick, round_data, self.variant)

@@ -61,7 +61,7 @@ def test_lobby_lists_only_table_games(client, frozen_tables):
     data = client.get("/api/tables").get_json()
     assert data["ok"] is True
     tids = [t["tid"] for t in data["tables"]]
-    assert tids == ["baccarat", "roulette", "sicbo"]        # 可同桌的游戏
+    assert tids == ["baccarat", "baccarat-ez", "baccarat-no-commission", "roulette", "sicbo"]
     for t in data["tables"]:
         assert t["phase"] == "betting"
         assert t["picks"] and all(isinstance(k, str) for k in t["picks"])

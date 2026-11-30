@@ -80,7 +80,7 @@ def test_production_requires_secrets_and_secures_existing_admin(app, monkeypatch
     assert login(separate_client, ADMIN_USERNAME, password)["role"] == "admin"
 
 
-def test_research_results_preserve_sampled_path_and_handle_large_inputs(app):
+def test_research_results_preserve_sampled_path_and_handle_large_inputs(admin_client):
     from casino.research import simulate, streaks
     from casino.research.analytic import videopoker_hand_probabilities
 
@@ -92,5 +92,5 @@ def test_research_results_preserve_sampled_path_and_handle_large_inputs(app):
     cards = videopoker_hand_probabilities()
     assert sum(hand["count"] for hand in cards["hands"]) == 2_598_960
     assert [hand["count"] for hand in cards["hands"]][:3] == [4, 36, 624]
-    result = app.test_client().get("/api/research/gamblers_ruin?wealth=100&goal=1000000&p=0.01")
+    result = admin_client.get("/api/research/gamblers_ruin?wealth=100&goal=1000000&p=0.01")
     assert result.status_code == 200 and result.json["data"]["p_ruin"] == 1

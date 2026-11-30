@@ -386,5 +386,9 @@
   [
     "双方同为【([^】]{1,20})】，平局，底注/下注/盲注全部退还",
     "Both have {~0}. The ante, play bet, and blind were returned."
+  ],
+  [
+    "庄家 (\\d+) 点 胜 闲家 (\\d+) 点，押中 庄，赔 1:1",
+    "Banker wins {0}–{1}. The Banker bet pays 1:1."
   ]
 ]

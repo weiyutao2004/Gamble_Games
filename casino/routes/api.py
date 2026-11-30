@@ -64,7 +64,7 @@ from .. import house as house_mod
 from ..users import AuthError
 from ..lending import (apply_loan, repay_loan, default_loan,
                        inject_credits, repay_injection, credit_manager)
-from ..concurrency import with_state_lock
+from ..concurrency import state_lock, with_state_lock
 from ..tables import manager as table_manager, TableError
 from ..rooms import manager as room_manager, RoomError
 
@@ -265,6 +265,7 @@ def api_auth_me():
         "role": role,
         "is_admin": role in ("admin", "superadmin"),
         "is_super_admin": role == "superadmin",
+        "research_access": user["research_access"],
     })
 
 
@@ -644,7 +645,7 @@ def api_loan_default():
 @bp.get("/api/tables")
 @require_login
 def api_tables():
-    """牌桌大厅：支持同桌的游戏各有一张公共桌。"""
+    """列出固定规则的公共桌。"""
     return jsonify({"ok": True, "tables": table_manager.lobby()})
 
 
@@ -815,6 +816,7 @@ def _admin_rows() -> list:
             "username": username,
             "role": role,
             "created_at": user.get("created_at"),
+            "research_access": user["research_access"],
             # 以磁盘存档为准：players.get() 会为登录用户创建内存占位对象，
             # 若用 summary 判断会把"从未玩过"的账号误报成"有存档"。
             "has_save": players.save_exists(username),
@@ -879,6 +881,27 @@ def api_admin_overview():
 def api_admin_users():
     """全部账号 + 存档明细。"""
     return jsonify({"ok": True, "admin": _actor(), "users": _admin_rows()})
+
+
+@bp.post("/api/admin/users/<username>/research-access")
+@require_admin
+def api_admin_set_research_access(username):
+    user = users_mod.get_user(username)
+    if user is None:
+        return jsonify({"ok": False, "error": "账号不存在"}), 404
+    if user["role"] != "player":
+        return jsonify({"ok": False, "error": "管理员账号默认可以访问概率研究"}), 400
+
+    data = request.get_json(silent=True) or {}
+    enabled = data.get("enabled")
+    if not isinstance(enabled, bool):
+        return jsonify({"ok": False, "error": "enabled 必须是布尔值"}), 400
+    try:
+        users_mod.set_research_access(user["username"], enabled)
+    except OSError:
+        current_app.logger.exception("Could not save probability research access")
+        return jsonify({"ok": False, "error": "无法保存概率研究权限"}), 500
+    return jsonify({"ok": True, "username": user["username"], "research_access": enabled})
 
 
 @bp.post("/api/admin/users/<username>/role")
@@ -1030,15 +1053,31 @@ def _finalize(player, game_id, state: dict):
 # ---------------------------------------------------------------------------
 @bp.get("/api/research/<topic>")
 def api_research(topic):
+    denied = _research_access_error()
+    if denied:
+        return denied
     if (topic not in ("simulate", "bj_strategy", "streaks", "videopoker_sim")
             or current_app.config.get("RESEARCH_ROUND_LIMIT") is None):
-        return _research_response(topic)
-    if not _research_slot.acquire(blocking=False):
-        return jsonify({"ok": False, "error": "正在运行另一项模拟，请稍后再试"}), 429
-    try:
-        return _research_response(topic)
-    finally:
-        _research_slot.release()
+        response = _research_response(topic)
+    else:
+        if not _research_slot.acquire(blocking=False):
+            return jsonify({"ok": False, "error": "正在运行另一项模拟，请稍后再试"}), 429
+        try:
+            response = _research_response(topic)
+        finally:
+            _research_slot.release()
+    return _research_access_error() or response
+
+
+def _research_access_error():
+    # Hold the shared lock only for authorization, never for the simulation.
+    with state_lock:
+        user = users_mod.get_user(session_username())
+        if user is None:
+            return jsonify({"ok": False, "error": "请先登录", "auth": False}), 401
+        if not user["research_access"]:
+            return jsonify({"ok": False, "error": "没有概率研究访问权限"}), 403
+    return None
 
 
 @bp.errorhandler(GameError)

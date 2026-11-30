@@ -15,7 +15,16 @@ const Api = {
     async get(url) {
         const r = await fetch(url);
         if (r.status === 401) { location.href = "/login"; throw new Error(tr("登录已过期")); }
-        return r.json();
+        const data = await r.json();
+        if (r.status === 403 && url.startsWith("/api/research/")) {
+            document.querySelector('#game-menu [data-gid="research"]')?.remove();
+            if (currentGid === "research") {
+                currentGid = null;
+                document.getElementById("game-container").replaceChildren(
+                    el("div", { class: "alert alert-warning", role: "alert", text: data.error }));
+            }
+        }
+        return data;
     },
     async post(url, body) {
         const r = await fetch(url, {
@@ -85,9 +94,11 @@ async function init() {
         if (!gamesData.ok) throw new Error(tr("接口返回异常: /api/games"));
         GAMES = gamesData.games || [];
 
-        buildMenu();
+        buildMenu(me.research_access);
         const selectedView = new URLSearchParams(location.search).get("view");
-        if (selectedView) {
+        if (selectedView === "research" && !me.research_access) {
+            showToast(tr("没有概率研究访问权限"), "error");
+        } else if (selectedView) {
             [...document.querySelectorAll("#game-menu [data-gid]")]
                 .find((item) => item.dataset.gid === selectedView)?.click();
         }
@@ -121,7 +132,7 @@ async function init() {
     }
 }
 
-function buildMenu() {
+function buildMenu(researchAccess) {
     const menu = document.getElementById("game-menu");
     const sidebar = document.getElementById("game-sidebar");
     menu.addEventListener("click", (event) => {
@@ -147,9 +158,12 @@ function buildMenu() {
     if (tableGames.length && typeof switchTable === "function") {
         menu.append(el("p", { class: "text-secondary small mb-1 mt-2 px-2", text: tr("👥 多人牌桌（同桌下注）") }));
         for (const g of tableGames) {
-            menu.append(
-                el("button", { class: "menu-item", type: "button", "data-gid": "table:" + g.id, text: tr`👥 ${g.name} · 公共桌`, onClick: () => switchTable(g.id) })
-            );
+            for (const table of g.variants || [{ table_id: g.id }]) {
+                const label = table.name ? `👥 ${g.name} · ${table.name}` : tr`👥 ${g.name} · 公共桌`;
+                menu.append(el("button", { class: "menu-item", type: "button",
+                    "data-gid": "table:" + table.table_id, text: label,
+                    onClick: () => switchTable(table.table_id) }));
+            }
         }
     }
     // 德州扑克多人对战房间入口（玩家互相对赌：底池 / 行动顺序 / 边池 / 摊牌）
@@ -160,9 +174,10 @@ function buildMenu() {
         );
     }
     // 研究入口（非游戏，独立面板）
-    menu.append(
-        el("button", { class: "menu-item", type: "button", "data-gid": "research", text: tr("📊 概率研究"), onClick: () => openResearch() })
-    );
+    if (researchAccess) {
+        menu.append(el("button", { class: "menu-item", type: "button", "data-gid": "research",
+            text: tr("📊 概率研究"), onClick: () => openResearch() }));
+    }
 }
 
 function emojiof(gid) {
@@ -170,7 +185,7 @@ function emojiof(gid) {
 }
 
 // ---------- 游戏切换 ----------
-function switchGame(gid) {
+function switchGame(gid, variantId) {
     if (typeof stopTablePolling === "function") stopTablePolling();   // 离开牌桌时停止轮询
     if (typeof stopRoomPolling === "function") stopRoomPolling();     // 离开德州房间时停止轮询
     currentGid = gid;
@@ -192,6 +207,7 @@ function switchGame(gid) {
 
     const ctl = {
         game,
+        variantId,
         container,
         Api,
         refreshStats,

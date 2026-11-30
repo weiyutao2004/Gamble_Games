@@ -184,13 +184,15 @@ def get_user(username: str) -> dict | None:
         return None
     with _lock:
         raw = _load().get(username.strip().lower())
-    if raw is None:
-        return None
-    return {
-        "username": raw["username"],
-        "role": raw.get("role", "player"),
-        "created_at": raw.get("created_at"),
-    }
+        if raw is None:
+            return None
+        role = raw.get("role", "player")
+        return {
+            "username": raw["username"],
+            "role": role,
+            "created_at": raw.get("created_at"),
+            "research_access": role in ("admin", "superadmin") or raw.get("research_access") is True,
+        }
 
 
 def is_admin(username: str) -> bool:
@@ -209,6 +211,25 @@ def is_admin_or_above(username: str) -> bool:
     """管理员或超级管理员（管理面板所有接口的最低门槛）。"""
     user = get_user(username)
     return user is not None and user.get("role") in ("admin", "superadmin")
+
+
+def set_research_access(username: str, enabled: bool) -> bool:
+    """保存普通玩家的访问权限。管理员的访问权限由角色决定。"""
+    with _lock:
+        users = _load()
+        key = username.lower()
+        previous = users.get(key)
+        if previous is None or previous.get("role", "player") != "player":
+            return False
+        if previous.get("research_access", False) is enabled:
+            return True
+        users[key] = {**previous, "research_access": enabled}
+        try:
+            _save()
+        except OSError:
+            users[key] = previous
+            raise
+        return True
 
 
 def set_role(username: str, role: str) -> bool:

@@ -122,7 +122,8 @@ def main():
     # 2) 大厅
     status, lobby = alice.get("/api/tables")
     tids = [t["tid"] for t in lobby.get("tables", [])]
-    check("大厅只列出可同桌游戏", status == 200 and tids == ["baccarat", "roulette", "sicbo"], str(tids))
+    expected = ["baccarat", "baccarat-ez", "baccarat-no-commission", "roulette", "sicbo"]
+    check("大厅列出三种规则的百家乐及轮盘、骰宝", status == 200 and tids == expected, str(tids))
 
     # 3) 下注（不同方向，结算时共享同一牌面）
     status, r1 = alice.post("/api/tables/baccarat/bet", {"pick": "banker", "bet": 100})

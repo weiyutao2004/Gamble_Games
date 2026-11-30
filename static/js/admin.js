@@ -109,7 +109,7 @@ function renderRows(users, adminName) {
     const body = document.getElementById("users-body");
     body.innerHTML = "";
     if (!users.length) {
-        body.append(el("tr", {}, el("td", { colspan: 13, class: "text-secondary small", text: tr("暂无账号。") })));
+        body.append(el("tr", {}, el("td", { colspan: 14, class: "text-secondary small", text: tr("暂无账号。") })));
         return;
     }
     users.forEach((u, i) => {
@@ -182,10 +182,50 @@ function renderRows(users, adminName) {
             el("td", { class: "text-end", text: (u.win_rate * 100).toFixed(1) + "%" }),
             el("td", { class: "text-end " + (u.net > 0 ? "text-success" : u.net < 0 ? "text-danger" : ""), text: Num(u.net) }),
             el("td", { class: "text-center" }, ...statusBits),
+            el("td", { class: "text-center" }, researchAccessControl(u)),
             el("td", { class: "text-center" }, injectCell),
             el("td", { class: "text-center" },
                 el("div", { class: "d-inline-flex gap-1 flex-wrap justify-content-center" }, ...actions))));
     });
+}
+
+function researchAccessControl(user) {
+    if (user.role === "admin" || user.role === "superadmin") {
+        return el("span", { class: "badge text-bg-secondary", text: tr("管理员默认允许") });
+    }
+    let enabled = user.research_access === true;
+    const button = el("button", {
+        type: "button",
+        role: "switch",
+        "aria-label": tr`概率研究权限：${user.username}`,
+        onClick: async () => {
+            button.disabled = true;
+            try {
+                const url = `/api/admin/users/${encodeURIComponent(user.username)}/research-access`;
+                const { data } = await Api.post(url, { enabled: !enabled });
+                if (!data.ok) {
+                    showToast(data.error || tr("无法保存概率研究权限"), "error");
+                    return;
+                }
+                enabled = data.research_access;
+                updateControl();
+                showToast(tr("概率研究权限已更新"), "success");
+            } catch (error) {
+                if (error.message !== tr("登录已过期") && error.message !== tr("需要管理员权限")) {
+                    showToast(tr("无法保存概率研究权限"), "error");
+                }
+            } finally {
+                button.disabled = false;
+            }
+        },
+    });
+    function updateControl() {
+        button.className = `btn btn-sm ${enabled ? "btn-outline-success" : "btn-outline-secondary"}`;
+        button.textContent = enabled ? tr("已允许") : tr("未允许");
+        button.setAttribute("aria-checked", String(enabled));
+    }
+    updateControl();
+    return button;
 }
 
 async function loadUsers(usersFromResponse) {

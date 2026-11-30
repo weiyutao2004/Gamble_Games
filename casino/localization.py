@@ -13,7 +13,7 @@ DISPLAY_FIELDS = {
     "blind_label", "dealer_hand_name", "description", "error", "events", "game_name",
     "hand_name", "items", "label", "last_action", "line", "log", "message", "name",
     "note", "payouts", "phase_name", "pick_name", "picks", "player_hand_name",
-    "revealed_name", "rules", "strategy_name", "summary", "trips_label", "winner_name",
+    "revealed_name", "rules", "strategy_name", "summary", "trips_label", "variant_name", "winner_name",
     "table_note", "winner_name",
 }
 PLACEHOLDER = re.compile(r"\{(~?)(\d+)\}")

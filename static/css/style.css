@@ -473,7 +473,20 @@ body {
 }
 .poker-seat-chips { color: #d5e4e2; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .poker-seat-tags, .poker-seat-bet { color: var(--poker-mint); }
-.poker-seat-bet, .poker-seat-reveal { overflow-wrap: anywhere; }
+.poker-seat-bet, .poker-showdown-rank { overflow-wrap: anywhere; }
+.poker-seat-reveal {
+    display: flex;
+    justify-content: center;
+    gap: .22rem;
+    margin-top: .28rem;
+}
+.poker-seat-reveal .p-card {
+    width: 1.55rem;
+    height: 2.05rem;
+    border-radius: .25rem;
+    font-size: .76rem;
+}
+.poker-showdown-rank { margin-top: .2rem; color: var(--poker-amber); }
 .poker-seat-status { color: var(--poker-muted); }
 .poker-seat-mine { border-color: #8ad4bd; }
 .poker-seat-folded { background: #151d22; }

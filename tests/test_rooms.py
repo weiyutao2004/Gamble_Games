@@ -34,7 +34,7 @@ from casino.house import casino_credits
 from casino.rooms import manager, split_pots
 from casino.store import players
 
-from conftest import INITIAL
+from conftest import INITIAL, register
 
 RID = config.POKER_ROOM_ID
 SB = config.POKER_SMALL_BLIND
@@ -389,3 +389,38 @@ def test_弃牌立即收下底池且不亮牌(two_clients, frozen_rooms):
     assert res["alice"]["returned"] == 0
     assert res["bob"]["returned"] == 2 * SB
     assert res["alice"]["net"] == -SB and res["bob"]["net"] == SB
+
+
+def test_showdown_exposes_both_hole_cards_even_when_neither_plays(app, two_clients, frozen_rooms, monkeypatch):
+    alice, bob = two_clients
+    carol = app.test_client()
+    register(carol, "carol")
+    _rig(monkeypatch, ["A♠", "A♥", "2♠", "3♥", "K♠", "Q♥",
+                      "10♦", "J♦", "Q♦", "K♦", "A♦"])
+    for player in (alice, bob, carol):
+        _sit(player, 1000)
+    _open_hand(frozen_rooms)
+
+    preflop = _room_state(alice)
+    assert _seat(preflop, "bob")["cards"] == []
+    assert _seat(preflop, "carol")["cards"] == []
+    assert _act(alice, "fold").status_code == 200
+    assert _act(bob, "allin").status_code == 200
+    assert _act(carol, "call").status_code == 200
+    _runout_to_showdown(frozen_rooms)
+
+    view = _room_state(alice)
+    assert view["phase"] == "showdown"
+    assert view["last_result"]["showdown"] is True
+    cards_by_player = {player["username"]: player["cards"] for player in view["last_result"]["players"]}
+    assert cards_by_player == {"alice": [], "bob": ["2♠", "3♥"], "carol": ["K♠", "Q♥"]}
+    assert _seat(view, "bob")["revealed"] == view["board"]
+    assert _seat(view, "carol")["revealed"] == view["board"]
+
+    assert _leave(bob).status_code == 200
+    after_leaving = _room_state(alice)
+    assert _seat(after_leaving, "bob")["leaving"] is True
+    assert after_leaving["last_result"] == view["last_result"]
+    assert [_seat(after_leaving, name)["stack"] for name in ("bob", "carol")] == [
+        _seat(view, name)["stack"] for name in ("bob", "carol")
+    ]

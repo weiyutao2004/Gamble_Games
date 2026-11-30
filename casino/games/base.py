@@ -195,6 +195,13 @@ class BaseGame(ABC):
     table_ready = False          # 是否支持多人牌桌
     table_note = ""              # 牌桌玩法提示（前端展示）
 
+    def table_configurations(self) -> dict:
+        """公共桌 ID 与该桌游戏实例的构造参数。"""
+        return {self.id: {}}
+
+    def table_identity(self) -> dict:
+        return {"note": self.table_note}
+
     def table_picks(self) -> dict:
         """牌桌可下注项 {押注键: 展示名(含赔率)}；前端据此渲染筹码与注区。"""
         raise GameError(f"{self.name} 不支持多人同桌")

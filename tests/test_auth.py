@@ -86,7 +86,7 @@ def test_logout_clears_session(app):
 
 
 # ---------------------------------------------------------------------------
-# 未登录保护：游戏/统计/借贷/重置均需登录（研究接口保持公开）
+# 未登录保护：游戏/统计/借贷/重置/研究均需登录
 # ---------------------------------------------------------------------------
 def test_protected_routes_require_login(app):
     c = app.test_client()
@@ -99,6 +99,7 @@ def test_protected_routes_require_login(app):
         ("post", "/api/reset", {}),
         ("post", "/api/loan/apply", {"amount": 100}),
         ("get", "/api/loan/status", None),
+        ("get", "/api/research/kelly?p=0.5&payout=1", None),
     ]
     for method, url, body in protected:
         resp = getattr(c, method)(url, json=body) if body is not None else getattr(c, method)(url)
@@ -108,7 +109,6 @@ def test_protected_routes_require_login(app):
     # 公开接口
     assert c.get("/api/games").status_code == 200
     assert c.get("/api/leaderboard").status_code == 200
-    assert c.get("/api/research/kelly?p=0.5&payout=1").status_code == 200
 
 
 def test_login_persists_player_state(app):

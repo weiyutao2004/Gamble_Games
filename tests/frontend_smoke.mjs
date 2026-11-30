@@ -419,6 +419,8 @@ ok("switchTable / leaveTable 建面板、渲染押注项与离席恢复");
 // ============================================================
 const ROOM_JS = fs.readFileSync(path.join(ROOT, "static", "js", "room.js"), "utf8");
 vm.runInContext(ROOM_JS, tCtx, { filename: "static/js/room.js" });
+tApi.applyTableState(fresh, bettingState);
+assert.match(fresh.mineBox.textContent, /我的注|本轮未下注/, "加载德州扑克房间后公共桌仍可更新自己的押注");
 const rApi = vm.runInContext(
     "({ openPokerRoom, stopRoomPolling, leavePokerRoom, buildRoomPanel, startRoomPolling, " +
     "pollRoom, applyRoomState, roomSit, roomAct, setRoomCtl: (c) => { roomCtl = c; }, " +
@@ -511,13 +513,24 @@ ROOM_STATE_STUB.room.phase = "showdown";
 ROOM_STATE_STUB.room.actor = null;
 ROOM_STATE_STUB.room.me.can_act = false;
 ROOM_STATE_STUB.room.last_result = {
+    hand_no: 3,
+    showdown: true,
     summary: "第 3 手 · 底池 160",
     pots: [{ amount: 160, winners: ["alice"] }],
-    players: [{ username: "alice", invested: 80, returned: 160, net: 80 }],
+    players: [
+        { seat: 0, username: "alice", invested: 80, returned: 160, net: 80, cards: ["A♠", "K♦"], hand: "一对" },
+        { seat: 1, username: "bob", invested: 80, returned: 0, net: -80, cards: ["2♣", "3♦"], hand: "高牌" },
+    ],
 };
 rApi.applyRoomState(rCtl, ROOM_STATE_STUB);
 assert.match(rCtl.resultArea.children[1].textContent, /alice.*投入 80.*收回 160/);
-ok("摊牌结算展示玩家账目");
+const exposed = rCtl.seatNodes[3].querySelector(".poker-seat-reveal");
+assert.deepEqual([...exposed.children].map((card) => card.textContent), ["2♣", "3♦"]);
+ROOM_STATE_STUB.room.hand_no = 4;
+ROOM_STATE_STUB.room.phase = "preflop";
+rApi.applyRoomState(rCtl, ROOM_STATE_STUB);
+assert.ok(!rCtl.seatNodes[3].querySelector(".poker-seat-reveal"), "下一手不显示上一手亮出的底牌");
+ok("摊牌显示玩家账目和两张底牌，进入下一手后收牌");
 
 console.log("\n✅ 前端冒烟测试通过：static/js/admin.js + static/js/table.js + static/js/room.js");
 
@@ -555,9 +568,9 @@ const tbody = document.getElementById("users-body");
 assert.equal(tbody.children.length, 3, "三行账号应生成三行表格");
 
 const [rowSelf, rowOther, rowHouse] = tbody.children;
-assert.equal(rowSelf.children.length, 13, "每行应有 13 个单元格（新增注资列）");
-assert.equal(rowOther.children.length, 13, "每行应有 13 个单元格（新增注资列）");
-assert.equal(rowHouse.children.length, 13, "每行应有 13 个单元格（新增注资列）");
+assert.equal(rowSelf.children.length, 14);
+assert.equal(rowOther.children.length, 14);
+assert.equal(rowHouse.children.length, 14);
 
 const buttonsOf = (row) => {
     const found = [];
@@ -569,7 +582,7 @@ const buttonsOf = (row) => {
 assert.deepEqual(buttonsOf(rowSelf).map((b) => b.textContent),
     ["降级", "重置", "删存档"], "自己的行不应出现「删账号」");
 assert.deepEqual(buttonsOf(rowOther).map((b) => b.textContent),
-    ["提权", "重置", "删存档", "删账号"], "他人行应有全部操作");
+    ["未允许", "提权", "重置", "删存档", "删账号"], "他人行应有全部操作");
 assert.deepEqual(buttonsOf(rowHouse).map((b) => b.textContent),
     [], "庄家行没有任何操作按钮");
 assert.match(rowHouse.text, /庄家账号：不可降级 \/ 重置 \/ 删除/);
@@ -579,12 +592,26 @@ assert.match(rowOther.text, /对局中/, "进行中的对局应有状态徽章")
 assert.match(rowOther.text, /1,234/, "积分应千分位格式化");
 assert.match(rowSelf.text, /无存档/, "未玩过的账号应标注「无存档」");
 assert.match(rowHouse.text, /-500/, "赌场账户负余额应显示为负数");
-ok("renderRows 渲染 13 列 / 状态徽章 / 按身份区分操作按钮");
+ok("renderRows 渲染 14 列 / 状态徽章 / 按身份区分操作按钮");
+
+const accessSwitch = buttonsOf(rowOther).find((b) => b.attrs.role === "switch");
+assert.equal(accessSwitch.attrs["aria-checked"], "false");
+fetchImpl = async (url, opts) => {
+    assert.equal(url, "/api/admin/users/alice/research-access");
+    const { enabled } = JSON.parse(opts.body);
+    return { status: 200, json: async () => ({ ok: true, research_access: enabled }) };
+};
+await accessSwitch.listeners.click[0]();
+assert.equal(accessSwitch.attrs["aria-checked"], "true");
+assert.equal(accessSwitch.textContent, "已允许");
+await accessSwitch.listeners.click[0]();
+assert.equal(accessSwitch.attrs["aria-checked"], "false");
+ok("管理开关可更新普通玩家的概率研究权限");
 
 // ---------------- 3) 空列表占位 ----------------
 api.renderRows([], "admin");
 assert.equal(tbody.children.length, 1, "空列表应只渲染一行占位");
-assert.equal(tbody.children[0].children[0].attrs.colspan, 13, "占位行应跨 13 列");
+assert.equal(tbody.children[0].children[0].attrs.colspan, 14, "占位行应跨 14 列");
 ok("空列表渲染占位行");
 
 // ---------------- 4) init()：汇总 + 账号表全流程 ----------------

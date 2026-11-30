@@ -2,7 +2,7 @@
    table.js —— 多人牌桌（同桌下注）前端 v1
    ------------------------------------------------------------
    与 games.js 的单人面板并列：
-   - 菜单里的「多人牌桌」入口 -> switchTable(gid)
+   - 菜单里的「多人牌桌」入口 -> switchTable(tid)
    - 进入后每 TABLE_POLL_MS 轮询 GET /api/tables/<tid>：
        阶段（下注中 / 开牌中 / 结算中）+ 倒计时 + 座位表 + 我的注
        + 开牌步骤（steps）+ 各家结算（results）+ 历史轮次
@@ -23,25 +23,26 @@ let tableCtl = null;            // 当前牌桌面板控制器（null = 不在�
 let tablePollTimer = null;      // 轮询定时器
 let tableTickTimer = null;      // 本地倒计时定时器
 let tableAnimatedRound = -1;    // 已播过开牌动画的轮次（避免同一局重复播放）
-let tableLocalLeft = 0;         // 本地估算的剩余秒数
 
 /* ------------------------------------------------------------------
    进入 / 离开牌桌
 ------------------------------------------------------------------ */
-function switchTable(gid) {
+function switchTable(tid) {
     stopTablePolling();
-    currentGid = gid;
+    if (typeof stopRoomPolling === "function") stopRoomPolling();
+    currentGid = tid;
     document.querySelectorAll(".menu-item").forEach((n) => {
-        n.classList.toggle("active", n.dataset.gid === "table:" + gid);
+        n.classList.toggle("active", n.dataset.gid === "table:" + tid);
     });
 
-    const game = GAMES.find((g) => g.id === gid) || { id: gid, name: gid, min_bet: 10 };
+    const game = GAMES.find((g) => g.id === tid || g.variants?.some((v) => v.table_id === tid))
+        || { id: tid, name: tid, min_bet: 10 };
     document.getElementById("game-container").innerHTML = "";
     document.getElementById("welcome").style.display = "none";
 
     tableAnimatedRound = -1;
-    tableCtl = buildTablePanel(game);
-    const renderer = tableRenderers[gid];
+    tableCtl = buildTablePanel(game, tid);
+    const renderer = tableRenderers[game.id];
     if (renderer) renderer.init(tableCtl);
     startTablePolling();
 }
@@ -58,8 +59,9 @@ async function leaveTable() {
     const ctl = tableCtl;
     if (!ctl) return;
     try {
-        await ctl.Api.post(`/api/tables/${ctl.gid}/leave`);
+        await ctl.Api.post(`/api/tables/${ctl.tid}/leave`);
     } catch (e) { /* 离桌请求失败不影响本地返回大厅 */ }
+    if (tableCtl !== ctl) return;
     stopTablePolling();
     tableAnimatedRound = -1;
     currentGid = null;
@@ -72,9 +74,11 @@ async function leaveTable() {
 /* ------------------------------------------------------------------
    面板骨架
 ------------------------------------------------------------------ */
-function buildTablePanel(game) {
+function buildTablePanel(game, tid = game.id) {
     const container = document.getElementById("game-container");
-    const ctl = { gid: game.id, game: game, Api: Api, container: container, showToast: showToast };
+    const ctl = { tid, gid: game.id, game, Api, container, showToast };
+    const variant = game.variants?.find((option) => option.table_id === tid);
+    const title = variant ? `👥 ${game.name} · ${variant.name}` : tr`👥 ${game.name} · 公共牌桌`;
 
     const badgeRound = el("span", { class: "badge text-bg-secondary", text: tr("第 0 局") });
     const badgeOnline = el("span", { class: "badge text-bg-info", text: tr("在线 0") });
@@ -83,7 +87,7 @@ function buildTablePanel(game) {
     const phaseFill = el("div", { class: "phase-fill" });
     const phaseBar = el("div", { class: "table-phase mt-2" },
         el("div", { class: "d-flex align-items-center gap-2 flex-wrap" }, phaseName, phaseCount,
-            el("span", { class: "ms-auto small text-secondary", text: game.table_note || "" })),
+            el("span", { class: "ms-auto small text-secondary", text: variant?.note || game.table_note || "" })),
         el("div", { class: "phase-progress" }, phaseFill));
 
     // 下注区：押注项（后端 table_picks 下发，含赔率）+ 金额 + 操作按钮
@@ -105,11 +109,11 @@ function buildTablePanel(game) {
 
     const panel = el("div", { class: "game-panel table-panel" },
         el("div", { class: "d-flex justify-content-between align-items-center flex-wrap gap-2" },
-            el("h3", { class: "game-title mb-0", text: tr`👥 ${game.name} · 公共牌桌` }),
+            el("h3", { class: "game-title mb-0", text: title }),
             el("div", { class: "d-flex align-items-center gap-2 flex-wrap" },
                 badgeRound, badgeOnline,
                 el("button", { class: "btn btn-sm btn-outline-light", text: tr("🧍 单人游玩"),
-                    onClick: () => { stopTablePolling(); switchGame(game.id); } }),
+                    onClick: () => switchGame(game.id, variant?.id) }),
                 el("button", { class: "btn btn-sm btn-outline-warning", text: tr("🚪 离开牌桌"),
                     onClick: leaveTable }))),
         phaseBar,
@@ -160,7 +164,8 @@ async function pollTable() {
     const ctl = tableCtl;
     if (!ctl) return;
     try {
-        const st = await ctl.Api.get(`/api/tables/${ctl.gid}`);
+        const st = await ctl.Api.get(`/api/tables/${ctl.tid}`);
+        if (tableCtl !== ctl) return;
         if (!st.ok) {
             ctl.showToast(st.error || tr("牌桌不可用"), "error");
             stopTablePolling();
@@ -173,8 +178,8 @@ async function pollTable() {
 }
 
 function tickCountdown() {
-    if (!tableCtl) return;
-    tableLocalLeft = Math.max(0, tableLocalLeft - TABLE_TICK_MS / 1000);
+    if (!tableCtl?.meta) return;
+    tableCtl.localLeft = Math.max(0, tableCtl.localLeft - TABLE_TICK_MS / 1000);
     renderPhase(tableCtl);
 }
 
@@ -191,7 +196,7 @@ function applyTableState(ctl, st) {
     renderPhase(ctl);
     renderPicks(ctl, t);
     renderSeats(ctl, t);
-    renderMine(ctl, t);
+    renderTableMine(ctl, t);
     renderHistory(ctl, t);
 
     ctl.badgeRound.textContent = tr`第 ${t.round_no} 局`;
@@ -272,7 +277,7 @@ function renderSeats(ctl, t) {
     ctl.seatsArea.append(grid);
 }
 
-function renderMine(ctl, t) {
+function renderTableMine(ctl, t) {
     const mine = t.my_bet;
     if (mine) {
         ctl.mineBox.className = "table-mine small text-warning";
@@ -351,7 +356,8 @@ async function placeTableBet() {
     if (!ctl.selected) return showToast(tr("请先选择押注项"), "error");
     const bet = parseInt(ctl.amount.value, 10);
     if (!bet || bet <= 0) return showToast(tr("请输入有效的下注金额"), "error");
-    const resp = await ctl.Api.post(`/api/tables/${ctl.gid}/bet`, { pick: ctl.selected, bet: bet });
+    const resp = await ctl.Api.post(`/api/tables/${ctl.tid}/bet`, { pick: ctl.selected, bet: bet });
+    if (tableCtl !== ctl) return;
     if (!resp.ok) return showToast(resp.error || tr("下注失败"), "error");
     applyTableState(ctl, resp);
     await refreshStats();
@@ -361,7 +367,8 @@ async function placeTableBet() {
 async function withdrawTableBet() {
     const ctl = tableCtl;
     if (!ctl) return;
-    const resp = await ctl.Api.post(`/api/tables/${ctl.gid}/withdraw`, {});
+    const resp = await ctl.Api.post(`/api/tables/${ctl.tid}/withdraw`, {});
+    if (tableCtl !== ctl) return;
     if (!resp.ok) return showToast(resp.error || tr("撤注失败"), "error");
     applyTableState(ctl, resp);
     await refreshStats();
