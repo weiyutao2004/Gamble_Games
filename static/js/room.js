@@ -35,6 +35,7 @@ function stopRoomPolling() {
     if (roomTickTimer) clearInterval(roomTickTimer);
     roomPollTimer = null;
     roomTickTimer = null;
+    if (roomCtl?.replayDialog?.open) roomCtl.replayDialog.close();
     roomCtl = null;
 }
 
@@ -62,15 +63,12 @@ async function leavePokerRoom() {
     if (typeof refreshStats === "function") refreshStats();
 }
 
-function buildRoomPanel(practice = false) {
-    const container = document.getElementById("game-container");
-    const ctl = { rid: "holdem", Api, showToast, revision: 0, practice };
-    const metaLine = el("p", { class: "poker-room-meta", text: tr("正在连接牌桌…") });
-    const btnLeave = el("button", { class: "btn btn-sm btn-outline-light", text: tr("离开房间"), onClick: leavePokerRoom });
-    btnLeave.disabled = true;
-
+function buildRoomFelt() {
     const phaseName = el("div", { class: "poker-stage", text: tr("连接中") });
     const turnLabel = el("div", { class: "poker-turn", role: "status" });
+    const callChips = el("strong");
+    const callAmount = el("div", { class: "poker-call-amount", hidden: "" },
+        el("span", { text: tr("还需跟注") }), callChips);
     const latestMove = el("div", { class: "poker-latest-move", role: "status" });
     const winnerBoard = el("div", { class: "poker-winner-board", role: "status", hidden: "" });
     const phaseCount = el("span", { class: "poker-turn-time", "aria-label": tr("剩余秒数") });
@@ -88,9 +86,24 @@ function buildRoomPanel(practice = false) {
     const potBox = el("strong", { class: "poker-pot-value", text: "0" });
     const feltCenter = el("div", { class: "poker-center" },
         phaseName, el("div", { class: "poker-turn-row" }, turnLabel, phaseCount), clock,
-        latestMove, winnerBoard, boardZone, el("div", { class: "poker-pot" }, el("span", { text: tr("底池") }), potBox));
+        callAmount, latestMove, winnerBoard, boardZone, el("div", { class: "poker-pot" }, el("span", { text: tr("底池") }), potBox));
+    const payoutLayer = el("div", { class: "poker-payout-layer", "aria-hidden": "true" });
     const seatsArea = el("div", { class: "poker-table", "data-seats": "1", role: "group", "aria-label": tr("牌桌") },
-        ...seatSlots, feltCenter);
+        ...seatSlots, feltCenter, payoutLayer);
+
+    return { seatsArea, seatNodes, seatSlots, seatTotals, seatAmounts, boardSlots, potBox,
+        phaseName, turnLabel, latestMove, winnerBoard, phaseCount, phaseFill, clock, callAmount, callChips, payoutLayer };
+}
+
+function buildRoomPanel(practice = false) {
+    const container = document.getElementById("game-container");
+    const ctl = { rid: "holdem", Api, showToast, revision: 0, practice };
+    const metaLine = el("p", { class: "poker-room-meta", text: tr("正在连接牌桌…") });
+    const btnLeave = el("button", { class: "btn btn-sm btn-outline-light", text: tr("离开房间"), onClick: leavePokerRoom });
+    btnLeave.disabled = true;
+
+    const felt = buildRoomFelt();
+    const { seatsArea } = felt;
 
     const mineZone = el("div", { class: "cards poker-hole", "aria-label": tr("我的底牌") });
     const mineInfo = el("div", { class: "poker-own-meta" });
@@ -104,6 +117,13 @@ function buildRoomPanel(practice = false) {
     const raiseLabel = el("label", { for: "poker-raise-amount", text: tr("加注到") });
     const btnAllin = roomButton(tr("全下"), "btn-outline-danger", () => roomAct("allin"));
     const raiseHint = el("div", { id: "poker-raise-hint", class: "poker-raise-hint" });
+    const raisePresets = ["最小", "半池", "满池"].map((label, i) => roomButton(tr(label), "btn-outline-light btn-sm", () => {
+        if (raisePresets[i].disabled) return;
+        amount.value = String(roomRaiseTargets(ctl.meta)[i]);
+        renderActions(ctl, ctl.meta);
+    }));
+    const raiseSizes = el("div", { class: "poker-raise-presets", hidden: "", role: "group",
+        "aria-label": tr("快捷加注") }, ...raisePresets);
     const actionBar = el("div", { class: "poker-controls" },
         el("div", { class: "poker-hand" },
             el("div", { class: "poker-hand-label", text: tr("我的底牌") }), mineZone, mineInfo),
@@ -112,7 +132,7 @@ function buildRoomPanel(practice = false) {
             el("div", { class: "poker-quick-actions" }, btnFold, btnCheck, btnCall, btnAllin),
             el("div", { class: "poker-raise" },
                 raiseLabel,
-                el("div", { class: "poker-raise-fields" }, amount, btnRaise), raiseHint)));
+                el("div", { class: "poker-raise-fields" }, amount, btnRaise), raiseSizes, raiseHint)));
 
     const buyinInput = el("input", { id: "poker-buyin", class: "form-control", type: "number", step: 1 });
     const btnSit = roomButton(tr("买入入座"), "poker-primary", () => roomSit(buyinInput.value));
@@ -138,9 +158,8 @@ function buildRoomPanel(practice = false) {
         seatsArea, buyinBox, actionBar, resultArea, records);
 
     container.append(panel);
-    Object.assign(ctl, {
-        metaLine, btnLeave, phaseName, turnLabel, latestMove, winnerBoard, phaseCount, phaseFill, clock,
-        seatNodes, seatSlots, seatTotals, seatAmounts, boardSlots, potBox, mineZone, mineInfo, actionHint,
+    Object.assign(ctl, felt, {
+        metaLine, btnLeave, mineZone, mineInfo, actionHint, raisePresets, raiseSizes,
         buyinBox, buyinInput, buyinNote, btnSit, actionBar, btnFold, btnCheck,
         btnCall, btnRaise, btnAllin, amount, raiseLabel, raiseHint, resultArea, logArea, historyArea, seatsArea, records,
     });
@@ -287,7 +306,7 @@ async function loadPracticeHint(ctl, turn) {
         () => loadPracticeHint(ctl, turn)));
 }
 
-function renderPracticeHint(panel, hint) {
+function renderPracticeHint(panel, hint, title = tr("当前回合 · 概率提示")) {
     const percent = (value) => value == null ? "—" : `${(value * 100).toFixed(1)}%`;
     const stats = [
         ["独赢概率", percent(hint.win)], ["平分概率", percent(hint.tie)],
@@ -299,7 +318,7 @@ function renderPracticeHint(panel, hint) {
             ["跟注 EV", hint.call_ev.toLocaleString(undefined, { maximumFractionDigits: 1 })]);
     }
     panel.replaceChildren(
-        el("h4", { class: "h6 mb-2", text: tr("当前回合 · 概率提示") }),
+        el("h4", { class: "h6 mb-2", text: title }),
         el("dl", { class: "poker-hint-grid" }, ...stats.map(([label, value]) =>
             el("div", {}, el("dt", { text: tr(label) }), el("dd", { text: value })))),
         el("p", { class: "small text-secondary mb-0",
@@ -358,6 +377,15 @@ function applyRoomState(ctl, st) {
         r.mode === "cash" ? tr`当前可兑现 ${formatRoomChips(r.cashout)} 积分` : null,
         r.ranked ? tr`剩余 ${r.ranked.remaining} 人` : null,
     ].filter(Boolean).join(" · ");
+    const result = paintRoomFelt(ctl, r);
+    animateRoomPayout(ctl, r, result);
+    tickRoomCountdown(ctl);
+    renderRoomMine(ctl, r);
+    renderActions(ctl, r);
+    renderRoomRecords(ctl, r);
+}
+
+function paintRoomFelt(ctl, r) {
     ctl.phaseName.textContent = r.phase_name || r.phase;
     const settled = r.phase === "showdown";
     const result = settled && r.last_result?.hand_no === r.hand_no ? r.last_result : null;
@@ -367,8 +395,13 @@ function applyRoomState(ctl, st) {
     const label = settled ? tr("本手结算")
         : r.actor ? (r.me.is_actor ? tr("轮到你") : tr`轮到 ${r.actor}`)
         : r.runout ? tr("全下发牌中")
+        : ctl.replaying ? tr("本街行动结束")
         : r.seats_taken < 2 ? tr("至少 2 人入座后开局") : tr("即将开局");
     if (ctl.turnLabel.textContent !== label) ctl.turnLabel.textContent = label;
+    ctl.callAmount.hidden = settled || !r.me.can_call;
+    if (!ctl.callAmount.hidden) {
+        ctl.callChips.textContent = formatRoomChips(Math.min(r.me.to_call, r.me.stack));
+    }
     if (ctl.latestMove) {
         const move = settled ? null : r.last_move;
         ctl.latestMove.hidden = !move;
@@ -379,13 +412,51 @@ function applyRoomState(ctl, st) {
     ctl.clock.hidden = settled || !r.actor || ctl.practice;
     ctl.phaseCount.hidden = settled || !r.actor || ctl.practice;
     ctl.potBox.textContent = formatRoomChips(r.pot);
-    tickRoomCountdown(ctl);
     renderRoomWinners(ctl, mainWinners, sideWinners);
     renderRoomSeats(ctl, r, result, mainWinners, sideWinners);
-    renderBoard(ctl, r);
-    renderRoomMine(ctl, r);
-    renderActions(ctl, r);
-    renderRoomRecords(ctl, r);
+    const winningCards = new Set((result?.players ?? [])
+        .filter((player) => mainWinners.has(player.username) || sideWinners.has(player.username))
+        .flatMap((player) => player.best_cards ?? []));
+    renderBoard(ctl, r, winningCards);
+    return result;
+}
+
+function animateRoomPayout(ctl, r, result) {
+    const key = `${r.turn?.split("-")[0] ?? r.rid}:${r.hand_no}`;
+    if (key !== ctl.payoutHand) {
+        ctl.payoutHand = key;
+        ctl.payoutPlayed = false;
+        ctl.payoutLayer.replaceChildren();
+    }
+    if (!result || ctl.payoutPlayed) return;
+    ctl.payoutPlayed = true;
+    if (window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches || typeof ctl.payoutLayer.animate !== "function") return;
+
+    const table = ctl.seatsArea.getBoundingClientRect();
+    const pot = ctl.potBox.getBoundingClientRect();
+    const startX = (pot.left + pot.right) / 2 - table.left;
+    const startY = (pot.top + pot.bottom) / 2 - table.top;
+    (result.pots ?? []).forEach((group, index) => {
+        (group.awards ?? []).forEach(({ username, amount }) => {
+            if (amount <= 0) return;
+            const seat = ctl.seatSlots.find((slot) => !slot.hidden && slot.getAttribute("data-player") === username);
+            if (!seat) return;
+            const target = seat.getBoundingClientRect();
+            const dx = (target.left + target.right) / 2 - table.left - startX;
+            const dy = (target.top + target.bottom) / 2 - table.top - startY;
+            const chip = el("span", { class: "poker-payout-chip", text: "+" + formatRoomChips(amount) });
+            chip.style.left = `${startX}px`;
+            chip.style.top = `${startY}px`;
+            ctl.payoutLayer.append(chip);
+            chip.animate([
+                { transform: "translate(-50%, -50%) scale(.65)", opacity: 0 },
+                { transform: "translate(-50%, -50%)", opacity: 1, offset: .2 },
+                { transform: `translate(calc(-50% + ${dx}px), calc(-50% + ${dy}px))`, opacity: 1, offset: .85 },
+                { transform: `translate(calc(-50% + ${dx}px), calc(-50% + ${dy}px)) scale(.85)`, opacity: 0 },
+            ], { duration: 630, delay: index * 260, easing: "ease-out", fill: "both" })
+                .finished.then(() => chip.remove(), () => chip.remove());
+        });
+    });
 }
 
 function formatRoomChips(value) {
@@ -427,6 +498,7 @@ function renderRoomSeats(ctl, r, result, mainWinners, sideWinners) {
         ctl.seatTotals[i].hidden = !player;
         if (!player) continue;
         slot.className = `poker-seat-slot poker-seat-${positions[i]}`;
+        slot.setAttribute("data-player", player.username);
         node.className = "poker-seat";
         node.innerHTML = "";
         ctl.seatAmounts[i].textContent = formatRoomChips(player.invested);
@@ -445,7 +517,7 @@ function renderRoomSeats(ctl, r, result, mainWinners, sideWinners) {
         const tags = [mine && tr("你"), ...markers].filter(Boolean);
         const showdown = revealedBySeat.get(player.seat);
         const holeCards = showdown?.username === player.username && !player.folded
-            ? renderShowdownCards(showdown) : null;
+            ? renderShowdownCards(showdown, winner) : null;
         node.append(...[
             winner ? el("div", { class: "poker-seat-win-label", text: tr(winner) }) : null,
             el("div", { class: "poker-seat-name", title: player.username, text: player.username }),
@@ -458,20 +530,24 @@ function renderRoomSeats(ctl, r, result, mainWinners, sideWinners) {
     }
 }
 
-function renderShowdownCards(player) {
+function renderShowdownCards(player, winner) {
     const cards = el("div", { class: "poker-seat-reveal", role: "group", "aria-label": tr("亮出的底牌") });
-    for (const card of player.cards) dealCardInto(cards, card);
+    for (const card of player.cards) {
+        const node = dealCardInto(cards, card);
+        if (winner && player.best_cards?.includes(card)) node?.classList.add("poker-winning-card");
+    }
     return el("div", {}, cards,
         player.hand ? el("div", { class: "poker-showdown-rank", text: player.hand }) : null);
 }
 
-function renderBoard(ctl, r) {
+function renderBoard(ctl, r, winningCards) {
     if (ctl.renderedHand !== r.hand_no) {
         ctl.renderedHand = r.hand_no;
         ctl.boardCards = [];
     }
     ctl.boardSlots.forEach((slot, i) => {
         const card = r.board[i] || "";
+        slot.classList.toggle("poker-winning-card", winningCards.has(card));
         if (ctl.boardCards[i] === card) return;
         ctl.boardCards[i] = card;
         slot.innerHTML = "";
@@ -531,8 +607,26 @@ function renderActions(ctl, r) {
         ctl.amount.max = m.max_raise_to;
     }
     ctl.btnRaise.disabled = !(canRaise && validRoomRaise(m, Number(ctl.amount.value)));
+    ctl.raiseSizes.hidden = !canRaise;
+    if (canRaise) {
+        const targets = roomRaiseTargets(r);
+        ctl.raisePresets.forEach((button, i) => {
+            const target = targets[i];
+            button.disabled = targets.indexOf(target) !== i;
+            button.setAttribute("title", formatRoomChips(target));
+            button.setAttribute("aria-pressed", String(!button.disabled && Number(ctl.amount.value) === target));
+        });
+    }
     ctl.raiseHint.textContent = canRaise
         ? tr`本街总投入 ${formatRoomChips(m.min_raise_to)}–${formatRoomChips(m.max_raise_to)}` : tr("本街总投入");
+}
+
+function roomRaiseTargets(r) {
+    const m = r.me;
+    const top = m.street_bet + m.to_call;
+    const afterCall = r.pot + m.to_call;
+    const cap = (target) => Math.min(m.max_raise_to, Math.max(m.min_raise_to, target));
+    return [m.min_raise_to, cap(top + Math.ceil(afterCall / 2)), cap(top + afterCall)];
 }
 
 function validRoomRaise(m, amount) {
@@ -554,7 +648,14 @@ function renderRoomRecords(ctl, r) {
         }
     }
     roomRecordLines(ctl.logArea, (r.log || []).slice(-12).reverse());
-    roomRecordLines(ctl.historyArea, (r.history || []).slice(0, 6).map((h) => h.summary || h));
+    const hands = (r.history || []).filter((hand) => Number.isInteger(hand.hand_no));
+    if (hands.length) {
+        ctl.historyArea.replaceChildren(...hands.map((hand) =>
+            el("div", { class: "poker-history-hand" }, el("span", { text: hand.summary }),
+                roomButton(tr("回放"), "btn-sm btn-outline-light", () => openRoomReplay(ctl, hand.hand_no)))));
+    } else {
+        roomRecordLines(ctl.historyArea, []);
+    }
 }
 
 function roomRecordLines(area, lines) {
@@ -621,4 +722,107 @@ async function roomAct(action, amount) {
     if (action === "raise") body.amount = amount;
     const st = await submitRoomRequest(ctl, "act", body);
     if (st && !ctl.practice && typeof refreshStats === "function") refreshStats();
+}
+
+async function openRoomReplay(ctl, handNo) {
+    if (ctl.replayDialog?.open) return;
+    const endpoint = `${roomEndpoint(ctl)}/replay/${handNo}`;
+    const title = el("h3", { class: "h5 mb-0", id: "poker-replay-title", text: tr`第 ${handNo} 手回放` });
+    const content = el("div", { text: tr("正在加载回放…") });
+    const dialog = el("dialog", { class: "poker-replay", "aria-labelledby": "poker-replay-title",
+        onClose: () => { dialog.remove(); ctl.replayDialog = null; } },
+        el("header", { class: "poker-replay-header" }, title,
+            roomButton(tr("关闭"), "btn-sm btn-outline-light", () => dialog.close())), content);
+    ctl.replayDialog = dialog;
+    ctl.seatsArea.closest(".poker-room").append(dialog);
+    dialog.showModal();
+
+    try {
+        const response = await ctl.Api.get(endpoint);
+        if (!dialog.open) return;
+        if (!response.ok) throw new Error(response.error || tr("加载失败"));
+        buildReplayNavigation(content, dialog, ctl.Api, endpoint, response);
+    } catch (error) {
+        if (dialog.open) content.textContent = error.message || tr("加载失败");
+    }
+}
+
+function buildReplayNavigation(content, dialog, api, endpoint, response) {
+    const replay = response.replay;
+    const frames = replay.frames;
+    const felt = { ...buildRoomFelt(), practice: true, replaying: true };
+    const progress = el("span", { class: "small", "aria-live": "polite" });
+    const hintArea = el("div", { class: "poker-practice-hint", "aria-live": "polite", hidden: "" });
+    let step = 0;
+    let requestId = 0;
+    let hintAccess = response.hint_access;
+    const prev = roomButton(tr("上一步"), "btn-sm btn-outline-light", () => show(step - 1));
+    const next = roomButton(tr("下一步"), "btn-sm btn-outline-light", () => show(step + 1));
+    const firstByStreet = new Map();
+    frames.forEach((frame, i) => {
+        if (!firstByStreet.has(frame.phase)) firstByStreet.set(frame.phase, i);
+    });
+    const streetButtons = [...firstByStreet.values()].map((i) => ({
+        phase: frames[i].phase,
+        button: roomButton(frames[i].phase_name, "btn-sm btn-outline-light", () => show(i)),
+    }));
+    const hint = roomButton(tr("估算这一步的跟注 EV"), "btn-sm btn-outline-light", async () => {
+        const id = ++requestId;
+        hint.disabled = true;
+        hintArea.hidden = false;
+        hintArea.textContent = tr("正在估算摊牌权益…");
+        try {
+            const result = await api.get(`${endpoint}/hint/${step}?` + new URLSearchParams({ key: replay.key }));
+            if (!dialog.open || id !== requestId) return;
+            if (result.code === 403) {
+                hintAccess = false;
+                hint.hidden = true;
+            }
+            if (result.ok) renderPracticeHint(hintArea, result.hint, tr("历史跟注估算"));
+            else hintArea.textContent = result.error || tr("加载失败");
+        } catch (error) {
+            if (dialog.open && id === requestId) hintArea.textContent = error.message || tr("加载失败");
+        } finally {
+            if (dialog.open && id === requestId) hint.disabled = false;
+        }
+    });
+    const pocket = el("div", { class: "cards poker-hole" });
+    for (const card of replay.me.cards) dealCardInto(pocket, card);
+    const own = replay.me.cards.length ? el("div", { class: "poker-replay-pocket" },
+        el("span", { text: tr("我的底牌") }), pocket) : null;
+    content.replaceChildren(...[
+        el("div", { class: "poker-replay-streets", role: "group", "aria-label": tr("跳到指定街") },
+            ...streetButtons.map(({ button }) => button)),
+        felt.seatsArea,
+        el("div", { class: "poker-replay-controls" }, prev, progress, next, own),
+        hint, hintArea,
+        replay.truncated ? el("p", { class: "small text-secondary mt-2",
+            text: tr("这手行动较多，回放保留了每街首尾和较近的行动。") }) : null].filter(Boolean));
+    show(0);
+
+    function show(index) {
+        if (index < 0 || index >= frames.length) return;
+        step = index;
+        requestId += 1;
+        const frame = frames[step];
+        const ownTurn = replay.me.seat != null && replay.me.seat === frame.actor;
+        const ownSeat = frame.seats.find((seat) => seat.seat === replay.me.seat);
+        paintRoomFelt(felt, {
+            ...frame, hand_no: replay.hand_no, max_seats: replay.max_seats, seats_taken: frame.seats.length,
+            actor: frame.seats.find((seat) => seat.seat === frame.actor)?.username,
+            me: { ...replay.me, is_actor: ownTurn, can_call: ownTurn && frame.to_call > 0,
+                to_call: frame.to_call, stack: ownSeat?.stack ?? 0 },
+            last_result: frame.phase === "showdown" ? replay.result : null,
+        });
+        prev.disabled = step === 0;
+        next.disabled = step === frames.length - 1;
+        progress.textContent = tr`步骤 ${step + 1} / ${frames.length}`;
+        for (const { phase, button } of streetButtons) {
+            button.setAttribute("aria-pressed", String(frame.phase === phase));
+        }
+        hint.hidden = !hintAccess || !frame.can_estimate;
+        hint.disabled = false;
+        hintArea.hidden = true;
+        hintArea.replaceChildren();
+    }
 }

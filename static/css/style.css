@@ -886,3 +886,80 @@ body {
 .poker-standings summary { cursor: pointer; color: #e1ebe8; }
 .poker-standings-list { display: grid; gap: .3rem; margin: .55rem 0 0; padding: 0; list-style: none; }
 .poker-standings-list li { display: flex; justify-content: space-between; gap: .5rem; }
+
+.poker-call-amount {
+    display: flex;
+    justify-content: center;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: .25rem .5rem;
+    color: #bee9df;
+    font-size: .88rem;
+}
+.poker-call-amount strong { color: #fff; font-size: 1.22rem; }
+.poker-raise-presets {
+    grid-column: 2;
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: .32rem;
+}
+.poker-controls .poker-raise-presets .btn {
+    min-height: 2rem;
+    font-size: .78rem;
+}
+.poker-raise-presets [aria-pressed="true"], .poker-replay-streets [aria-pressed="true"] {
+    background: #d4eddf;
+    border-color: #d4eddf;
+    color: #172d25;
+}
+.poker-payout-layer {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    z-index: 4;
+}
+.poker-payout-chip {
+    position: absolute;
+    padding: .15rem .55rem;
+    border: 2px dotted #fff1c9;
+    border-radius: 1.2rem;
+    background: #ffd77a;
+    color: #332505;
+    font-size: .95rem;
+    font-weight: 800;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+.poker-winning-card.p-card, .poker-winning-card .p-card {
+    box-shadow: 0 0 0 2px #ffc85f, 0 0 11px #f4bd61a0;
+}
+.poker-history-hand {
+    display: flex;
+    flex-wrap: wrap;
+    gap: .3rem .6rem;
+    justify-content: space-between;
+    align-items: center;
+}
+.poker-history-hand + .poker-history-hand { margin-top: .3rem; }
+.poker-replay {
+    width: min(58rem, calc(100% - 1rem));
+    max-height: calc(100% - 1rem);
+    overflow: auto;
+    padding: clamp(.65rem, 2.2vw, 1.2rem);
+    border: 1px solid var(--poker-line);
+    border-radius: .75rem;
+    background: #161f25;
+    color: #ebf6f1;
+}
+.poker-replay::backdrop { background: #0b111bd6; }
+.poker-replay-header, .poker-replay-streets, .poker-replay-controls, .poker-replay-pocket {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: .35rem .6rem;
+}
+.poker-replay-header { justify-content: space-between; margin-bottom: .8rem; }
+.poker-replay-streets, .poker-replay-controls { justify-content: center; }
+.poker-replay-controls { margin: .45rem 0; }
+.poker-replay-pocket { margin-inline-start: .45rem; }
+.poker-replay .poker-practice-hint { margin-top: .45rem; }

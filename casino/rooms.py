@@ -35,6 +35,7 @@ from . import users as users_mod
 from .cards import Deck, best_hand, hand_name
 from .concurrency import state_lock
 from .lending import credit_manager
+from .poker_replay import HandReplay
 from .rng import RNG
 from .store import players
 
@@ -202,6 +203,7 @@ class PokerRoom:
         self.log = []                    # 当前手的行动日志
         self.last_result = None          # 最近一手的结算明细（展示用）
         self.history = []                # 最近若干手摘要（新的在前）
+        self.replays = {}
         self.rng = RNG(seed)
         self.seen = {}                   # username -> 最后轮询时间（在线判定）
 
@@ -429,6 +431,7 @@ class PokerRoom:
         seat.last_action = "弃牌（离桌）"
         if self.hand is not None:
             self.hand["acted"].add(idx)
+            self.hand["last_move"] = {"username": seat.username, "action": "fold", "last_action": seat.last_action}
         self._log(f"{seat.username} 弃牌（离桌）")
         self._after_action(at)
 
@@ -440,9 +443,11 @@ class PokerRoom:
             return
         alive = [i for i, s in enumerate(self.seats) if s is not None and s.in_hand()]
         if len(alive) <= 1:
+            self._replay_step(between_turns=True)
             self._showdown(at)
             return
         if self._betting_closed():
+            self._replay_step(between_turns=True)
             if hand["phase"] == "river":
                 self._showdown(at)
             else:
@@ -451,9 +456,11 @@ class PokerRoom:
         nxt = self._next_actor(hand["actor"])
         if nxt is None:                      # 只剩全下玩家：逐街发完公共牌再摊牌
             self._runout(at)
+            self._replay_step()
             return
         hand["actor"] = nxt
         self.deadline = at + config.POKER_ACTION_SECONDS
+        self._replay_step()
 
     def _betting_closed(self) -> bool:
         """本街下注轮是否结束：能行动的人全都行动过且投入已追平（或已无人能行动）。"""
@@ -532,13 +539,16 @@ class PokerRoom:
         self._log(f"—— {PHASE_NAMES[phase]}：{' '.join(str(c) for c in cards)} ——")
         if len(self._live_actors()) <= 1:
             self._runout(at)                    # 只剩全下玩家：不必再下注，直接把牌发完
+            self._replay_step()
             return
         nxt = self._next_actor(self.dealer_seat)      # 翻牌后从庄家左手开始
         if nxt is None:
             self._runout(at)
+            self._replay_step()
             return
         hand["actor"] = nxt
         self.deadline = at + config.POKER_ACTION_SECONDS
+        self._replay_step()
 
     def _runout(self, at: float) -> None:
         """场上只剩全下者：逐街发完公共牌（每街间隔 POKER_RUNOUT_SECONDS）再摊牌。"""
@@ -558,6 +568,7 @@ class PokerRoom:
         board.extend(cards)
         self._log(f"发牌：{' '.join(str(c) for c in cards)}")
         self.deadline = at + config.POKER_RUNOUT_SECONDS
+        self._replay_step()
 
     # ---------------- 开新一手 ----------------
     def _move_dealer(self) -> None:
@@ -617,15 +628,21 @@ class PokerRoom:
             seat.put(blind)
             seat.last_action = f"{label} {seat.street_bet}" + ("（全下）" if seat.all_in else "")
         hand["sb_seat"], hand["bb_seat"] = sb_idx, bb_idx
+        hand["replay"] = HandReplay(self, ready)
         self._log("按钮位：" + self.seats[self.dealer_seat].username
                   + " · 小盲：" + self.seats[sb_idx].username
                   + " · 大盲：" + self.seats[bb_idx].username)
         nxt = self._next_actor(bb_idx)
         if nxt is None:
             self._runout(at)
+            self._replay_step()
             return
         hand["actor"] = nxt
         self.deadline = at + config.POKER_ACTION_SECONDS
+        self._replay_step()
+
+    def _replay_step(self, between_turns=False):
+        self.hand["replay"].capture(self, between_turns)
 
     # ---------------- 摊牌与结算 ----------------
     def _winners_in_seat_order(self, winners) -> list:
@@ -666,12 +683,12 @@ class PokerRoom:
             # 抽水默认为 0：玩家之间严格零和。开启后这块钱通过下面的账本镜像归赌场。
             rake = amount * self.rake_percent // 100
             share, extra = divmod(amount - rake, len(winners))
-            for name in winners:
-                payouts[name] = payouts.get(name, 0) + share
-            for name in self._winners_in_seat_order(winners)[:extra]:
-                payouts[name] = payouts.get(name, 0) + 1
+            remainder_winners = set(self._winners_in_seat_order(winners)[:extra])
+            awards = [{"username": name, "amount": share + (name in remainder_winners)} for name in winners]
+            for award in awards:
+                payouts[award["username"]] = payouts.get(award["username"], 0) + award["amount"]
             pot_details.append({"amount": amount, "rake": rake, "eligible": list(eligible),
-                                "winners": list(winners), "share": share})
+                                "winners": list(winners), "share": share, "awards": awards})
         for name, chips in payouts.items():
             idx = self.player_seat(name)
             if idx is not None:
@@ -693,6 +710,7 @@ class PokerRoom:
                 "won": returned > seat.invested,
                 "folded": seat.folded,
                 "hand": hand_name(five) if five else "",
+                "best_cards": [str(card) for card in five] if five else [],
                 "cards": [str(c) for c in seat.hole] if (showdown and not seat.folded) else [],
             })
 
@@ -719,6 +737,12 @@ class PokerRoom:
         self._log(summary)
         self.phase = "showdown"
         self.deadline = at + config.POKER_SHOWDOWN_SECONDS
+        self._replay_step()
+        replay = hand["replay"]
+        replay.result = self.last_result
+        self.replays[hand["no"]] = replay
+        while len(self.replays) > config.POKER_HISTORY_LIMIT:
+            del self.replays[next(iter(self.replays))]
 
     def _record_result(self, seat, returned):
         player = players.get(seat.username)
@@ -771,9 +795,11 @@ class PokerRoom:
         """行动超时：无需跟注则过牌，需要跟注则弃牌（不替玩家烧筹码）。"""
         seat = self.seats[idx]
         if self._top_bet() - seat.street_bet <= 0:
+            action = "check"
             seat.last_action = "过牌（超时自动）"
             self._log(f"{seat.username} 超时，自动过牌")
         else:
+            action = "fold"
             seat.folded = True
             seat.last_action = "弃牌（超时自动）"
             seat.timeouts += 1
@@ -782,6 +808,7 @@ class PokerRoom:
                 seat.leaving = True
                 self._log(f"{seat.username} 连续 {seat.timeouts} 手未操作，本手结束后自动离桌")
         self.hand["acted"].add(idx)
+        self.hand["last_move"] = {"username": seat.username, "action": action, "last_action": seat.last_action}
         self._after_action(at)
 
     # ---------------- 状态快照（下发给前端） ----------------

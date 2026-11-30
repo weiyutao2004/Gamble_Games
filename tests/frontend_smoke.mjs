@@ -541,6 +541,14 @@ rCtl.amount.value = "";
 rApi.applyRoomState(rCtl, ROOM_STATE_STUB);
 assert.equal(rCtl.amount.value, "", "轮询保留正在编辑的加注金额");
 assert.equal(rCtl.btnRaise.disabled, true, "空金额不能提交");
+ROOM_STATE_STUB.room.me.to_call = 40;
+ROOM_STATE_STUB.room.me.can_call = true;
+rApi.applyRoomState(rCtl, ROOM_STATE_STUB);
+assert.equal(rCtl.callChips.textContent, "40");
+assert.equal(rCtl.raiseSizes.hidden, false);
+assert.equal(rCtl.raisePresets[1].getAttribute("title"), "180");
+rCtl.raisePresets[1].listeners.click[0]();
+assert.equal(rCtl.amount.value, "180", "快捷加注只填写目标金额");
 ok("行动视角：按钮按 can_act/can_check/can_raise 正确置灰");
 
 ROOM_STATE_STUB.room.phase = "showdown";
@@ -552,7 +560,7 @@ ROOM_STATE_STUB.room.last_result = {
     summary: "第 3 手 · 底池 160",
     pots: [{ amount: 120, winners: ["alice", "bob"] }, { amount: 40, winners: ["bob"] }],
     players: [
-        { seat: 0, username: "alice", invested: 60, returned: 60, net: 0, cards: ["A♠", "K♦"], hand: "同花顺" },
+        { seat: 0, username: "alice", invested: 60, returned: 60, net: 0, cards: ["A♠", "K♦"], hand: "同花顺", best_cards: ["A♠", "7♦", "K♣", "K♦", "3♦"] },
         { seat: 1, username: "bob", invested: 100, returned: 100, net: 0, cards: ["2♣", "3♦"], hand: "同花顺" },
     ],
 };
@@ -560,6 +568,7 @@ rApi.applyRoomState(rCtl, ROOM_STATE_STUB);
 assert.match(rCtl.resultArea.children[1].textContent, /alice.*投入 60.*收回 60/);
 assert.ok(rCtl.seatNodes[0].classList.contains("poker-seat-winner"), "零净收益的主池平分者也应高亮");
 assert.ok(rCtl.seatNodes[1].classList.contains("poker-seat-winner"));
+assert.ok(rCtl.boardSlots[0].classList.contains("poker-winning-card"));
 assert.match(rCtl.winnerBoard.children[0].text, /主池平分.*alice.*bob/);
 assert.match(rCtl.winnerBoard.children[1].text, /边池赢家.*bob/);
 const exposed = rCtl.seatNodes[1].querySelector(".poker-seat-reveal");
@@ -576,6 +585,7 @@ rApi.applyRoomState(rCtl, ROOM_STATE_STUB);
 assert.ok(!rCtl.seatNodes[1].querySelector(".poker-seat-reveal"), "下一手不显示上一手亮出的底牌");
 assert.ok(!rCtl.seatNodes[1].classList.contains("poker-seat-winner"), "下一手清掉上一手赢家高亮");
 assert.ok(rCtl.winnerBoard.hidden);
+assert.ok(!rCtl.boardSlots[0].classList.contains("poker-winning-card"));
 ok("座位外显示累计投入，结算区高亮主池平分与边池赢家，并在下一手清除");
 
 console.log("\n✅ 前端冒烟测试通过：static/js/admin.js + static/js/table.js + static/js/room.js");

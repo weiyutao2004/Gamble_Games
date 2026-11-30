@@ -424,3 +424,76 @@ def test_showdown_exposes_both_hole_cards_even_when_neither_plays(app, two_clien
     assert [_seat(after_leaving, name)["stack"] for name in ("bob", "carol")] == [
         _seat(view, name)["stack"] for name in ("bob", "carol")
     ]
+
+
+def test_completed_replay_keeps_streets_private_cards_and_permission(two_clients, frozen_rooms, admin_client, app, monkeypatch):
+    alice, bob = two_clients
+    spectator = app.test_client()
+    register(spectator, "spectator")
+    _rig(monkeypatch, ["A♠", "K♦", "8♥", "7♣", "2♠", "3♦", "4♥"])
+    _sit(alice)
+    _sit(bob)
+    _open_hand(frozen_rooms)
+    endpoint = f"/api/rooms/{RID}/replay/1"
+    assert alice.get(endpoint).status_code == 404  # a live hand cannot be replayed
+    assert _act(alice, "call").status_code == 200
+    assert _act(bob, "check").status_code == 200
+    assert _act(bob, "fold").status_code == 200
+
+    replay = alice.get(endpoint).json["replay"]
+    assert replay["me"]["cards"] == ["A♠", "K♦"]
+    frames = replay["frames"]
+    assert list(dict.fromkeys(frame["phase"] for frame in frames)) == ["preflop", "flop", "showdown"]
+    assert frames[0]["board"] == [] and frames[0]["to_call"] == BB - SB
+    assert frames[0]["can_estimate"]
+    assert frames[-2]["last_move"]["action"] == "fold"
+    assert frames[-1]["board"] == ["2♠", "3♦", "4♥"]
+    assert spectator.get(endpoint).json["replay"]["me"]["cards"] == []
+    assert bob.get(endpoint).json["replay"]["me"]["cards"] == ["8♥", "7♣"]
+    assert all(player["cards"] == [] for player in replay["result"]["players"])
+    assert "8♥" not in alice.get(endpoint).get_data(as_text=True)
+    assert replay["result"]["pots"][0]["awards"] == [{"username": "alice", "amount": 2 * BB}]
+
+    seen = []
+
+    def capture(view, seed):
+        seen.append(view)
+        return {"call_cost": view.to_call}
+
+    monkeypatch.setattr("casino.poker_strategy.estimate_hint", capture)
+    hint = f"{endpoint}/hint/0?key={replay['key']}"
+    assert alice.get(hint).status_code == 403
+    grant = "/api/admin/users/alice/research-access"
+    assert admin_client.post(grant, json={"enabled": True}).status_code == 200
+    assert alice.get(hint).json["hint"]["call_cost"] == BB - SB
+    assert seen[0].hole == (("A", "♠"), ("K", "♦")) and seen[0].board == ()
+    assert alice.get(f"{endpoint}/hint/1?key={replay['key']}").status_code == 400
+    assert alice.get(f"{endpoint}/hint/0?key=stale").status_code == 404
+    assert admin_client.post(grant, json={"enabled": False}).status_code == 200
+    assert alice.get(hint).status_code == 403
+    assert len(seen) == 1
+
+
+def test_replay_and_live_pots_send_exact_awards_for_split_and_side_pot(
+        app, two_clients, frozen_rooms, monkeypatch):
+    alice, bob = two_clients
+    carol = app.test_client()
+    register(carol, "carol")
+    _rig(monkeypatch, ["A♥", "A♦", "A♠", "A♣", "K♣", "K♥", "2♣", "4♦", "6♥", "9♠", "Q♣"])
+    _sit(alice, 1001)
+    _sit(bob, 501)
+    _sit(carol, 1001)
+    _open_hand(frozen_rooms)
+    assert _act(alice, "allin").status_code == 200
+    assert _act(bob, "call").status_code == 200
+    assert _act(carol, "call").status_code == 200
+    _runout_to_showdown(frozen_rooms)
+    result = _room_state(alice)["last_result"]
+    assert [pot["amount"] for pot in result["pots"]] == [1503, 1000]
+    awards = [{award["username"]: award["amount"] for award in pot["awards"]} for pot in result["pots"]]
+    assert awards == [{"alice": 751, "bob": 752}, {"alice": 1000}]
+    replay = alice.get(f"/api/rooms/{RID}/replay/1").json["replay"]
+    assert replay["result"]["pots"] == result["pots"]
+    assert list(dict.fromkeys(frame["phase"] for frame in replay["frames"])) == [
+        "preflop", "flop", "turn", "river", "showdown",
+    ]

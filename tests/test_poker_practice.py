@@ -279,3 +279,17 @@ def test_ranked_early_exit_and_admin_balance_reset(client, admin_client):
     assert _view(client)["room"] is None
     _view(client, "close", turn=room["turn"])
     assert client.get("/api/stats").json["player"]["credits"] == 10000
+
+
+def test_practice_replay_belongs_to_its_owner(two_clients, monkeypatch):
+    alice, bob = two_clients
+    monkeypatch.setattr("casino.poker_strategy.choose_action", lambda view, _: ("fold", None))
+    view = _human_turn(alice, _view(alice, "start"))
+    cards = view["room"]["me"]["cards"]
+    view = _view(alice, "act", turn=view["room"]["turn"], action="fold")
+    view = _view(alice, "advance", turn=view["room"]["turn"])
+    assert view["room"]["phase"] == "showdown"
+    replay = alice.get(ROOM + "/replay/1").json["replay"]
+    assert replay["me"]["cards"] == cards
+    assert replay["frames"][-1]["phase"] == "showdown"
+    assert bob.get(ROOM + "/replay/1").status_code == 404

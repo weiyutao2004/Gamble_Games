@@ -851,6 +851,53 @@ def api_practice_hint():
     return _research_access_error() or jsonify({"ok": True, "turn": turn, "hint": hint})
 
 
+@bp.get("/api/rooms/<rid>/replay/<int:hand_no>", defaults={"step": None})
+@bp.get("/api/rooms/<rid>/replay/<int:hand_no>/hint/<int:step>")
+def api_room_replay(rid, hand_no, step):
+    username = session_username()
+    if not username:
+        return jsonify({"ok": False, "error": "请先登录", "auth": False}), 401
+    if step is not None and (denied := _research_access_error()):
+        return denied
+    room = room_manager.get(rid)
+    with state_lock:
+        replay = room.replays.get(hand_no) if room else None
+    return _replay_response(replay, username, step)
+
+
+@bp.get("/api/practice/holdem/replay/<int:hand_no>", defaults={"step": None})
+@bp.get("/api/practice/holdem/replay/<int:hand_no>/hint/<int:step>")
+def api_practice_replay(hand_no, step):
+    user, owner = _practice_user()
+    if step is not None and (denied := _research_access_error()):
+        return denied
+    with _practice_tables.table(owner) as table:
+        replay = table.replays.get(hand_no) if table else None
+    return _replay_response(replay, user["username"], step)
+
+
+def _replay_response(replay, username, step):
+    if replay is None:
+        return jsonify({"ok": False, "error": "这手牌的回放已不可用。"}), 404
+    if step is None:
+        user = users_mod.get_user(username)
+        return jsonify({"ok": True, "replay": replay.view(username),
+                        "hint_access": bool(user and user["research_access"])})
+    if request.args.get("key") != replay.key:
+        return jsonify({"ok": False, "error": "这手牌的回放已不可用。"}), 404
+    view = replay.decision(username, step)
+    if view is None:
+        return jsonify({"ok": False, "error": "请在自己的跟注决策步骤查看估算。"}), 400
+    from ..poker_strategy import estimate_hint
+    if not _research_slot.acquire(blocking=False):
+        return jsonify({"ok": False, "error": "正在运行另一项模拟，请稍后再试"}), 429
+    try:
+        hint = estimate_hint(view, int(replay.key, 16) + step)
+    finally:
+        _research_slot.release()
+    return _research_access_error() or jsonify({"ok": True, "hint": hint})
+
+
 # ---------------------------------------------------------------------------
 # 管理员：玩家管理（列表 / 提权降级 / 重置 / 删存档 / 删账号）
 # 超级管理员：额外拥有「注资」（赌场出资、必须归还）以及赌场账户汇总信息
