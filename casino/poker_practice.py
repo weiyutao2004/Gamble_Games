@@ -208,12 +208,6 @@ class PracticeRoom(PokerRoom):
         if expected != self.turn:
             raise PracticeError("牌局已更新，请查看最新回合。", 409)
 
-    def hint(self):
-        if self.hint_cache is None:
-            self.hint_cache = poker_strategy.estimate_hint(self.decision(0), self.hint_rng.randint(0, 2**64 - 1))
-        return self.hint_cache
-
-
 class PracticeTables:
     def __init__(self):
         self.tables = {}
@@ -231,26 +225,56 @@ class PracticeTables:
             self._expire()
             return owner in self.tables
 
-    def start(self, owner, username, bots, mode="practice"):
+    def start(self, owner, username, bots, mode="practice", *, replace_turn=None):
         if type(bots) is not int or not 3 <= bots <= 5:
             raise PracticeError("请选择 3 至 5 个电脑。")
         if mode not in ("practice", "cash", "ranked"):
             raise PracticeError("请选择有效的练习桌模式。")
         with self.lock:
             self._expire()
-            if owner in self.tables:
+            previous = self.tables.get(owner)
+            if replace_turn is not None and previous is None:
+                raise PracticeError("牌局已更新，请查看最新回合。", 409)
+            if previous is not None and (replace_turn is None or previous.mode != "practice"):
                 raise PracticeError("请先结束当前练习桌。", 409)
-            if len(self.tables) >= _MAX_TABLES:
+            if previous is None and len(self.tables) >= _MAX_TABLES:
                 raise PracticeError("练习桌暂时已满，请稍后再试。", 503)
-            at = now()
-            table = PracticeRoom(username, bots, at, mode=mode)
-            if mode != "practice":
-                buyin = table.starting_stack if mode == "cash" else 0
-                table.account_credits = poker_wallet.open_wallet(username, table.id, mode, buyin)
-            else:
-                poker_wallet.close_wallet(username)
-            self.tables[owner] = table
-            return table.view(at)
+            if previous is not None and not previous.lock.acquire(blocking=False):
+                raise PracticeError("牌桌正在计算，请稍后再试。", 429)
+            try:
+                if previous is not None:
+                    previous.verify_turn(replace_turn)
+                at = now()
+                table = PracticeRoom(username, bots, at, mode=mode)
+                if mode != "practice":
+                    buyin = table.starting_stack if mode == "cash" else 0
+                    table.account_credits = poker_wallet.open_wallet(username, table.id, mode, buyin)
+                else:
+                    poker_wallet.close_wallet(username)
+                self.tables[owner] = table
+                return table.view(at)
+            finally:
+                if previous is not None:
+                    previous.lock.release()
+
+    def hint(self, owner, turn):
+        with self.table(owner) as table:
+            if table is None:
+                raise PracticeError("请先开一张练习桌。", 409)
+            table.verify_turn(turn)
+            if table.hint_cache is not None:
+                return table.hint_cache
+            decision, seed = table.decision(0), table.hint_rng.randint(0, 2**64 - 1)
+
+        # Release the table lock during sampling so the player can keep acting.
+        with self.calculation():
+            hint = poker_strategy.estimate_hint(decision, seed)
+            with self.table(owner) as current:
+                if current is not table:
+                    raise PracticeError("牌局已更新，请查看最新回合。", 409)
+                current.verify_turn(turn)
+                current.hint_cache = hint
+        return hint
 
     @contextmanager
     def table(self, owner, username=None):

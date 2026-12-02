@@ -1,6 +1,9 @@
 """账号系统测试：注册 / 登录 / 登出 / 登录态保护。"""
 import os
 import sys
+from time import time
+
+from itsdangerous import TimestampSigner
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -77,12 +80,71 @@ def test_login_unknown_user(app):
 
 def test_logout_clears_session(app):
     c = app.test_client()
-    register(c, "byebye")
+    response = c.post("/api/auth/register",
+                      json={"username": "byebye", "password": DEFAULT_PASSWORD, "remember": True})
+    assert response.status_code == 200
+    cookie_name = app.config["SESSION_COOKIE_NAME"]
+    assert c.get_cookie(cookie_name).expires is not None
     assert c.get("/api/auth/me").get_json()["logged_in"] is True
     assert c.post("/api/auth/logout").get_json()["ok"] is True
+    assert c.get_cookie(cookie_name) is None
     assert c.get("/api/auth/me").get_json()["logged_in"] is False
     # 登出后受保护接口返回 401
     assert c.get("/api/stats").status_code == 401
+
+
+def test_remembered_login_survives_server_restart_until_expiration(app, monkeypatch):
+    from app import create_app
+
+    register(app.test_client(), "remembered")
+    monkeypatch.setenv("CASINO_SECRET_KEY", "test-session-key-" * 3)
+    clock = int(time())
+    monkeypatch.setattr(TimestampSigner, "get_timestamp", lambda self: clock)
+    first = create_app(bootstrap_admin=False)
+    client = first.test_client()
+    response = client.post("/api/auth/login",
+                           json={"username": "remembered", "password": DEFAULT_PASSWORD, "remember": True})
+    assert response.status_code == 200
+    cookie_name = first.config["SESSION_COOKIE_NAME"]
+    cookie = client.get_cookie(cookie_name)
+    assert cookie.expires is not None and cookie.http_only
+    assert 29 * 86400 < cookie.expires.timestamp() - time() <= 30 * 86400
+
+    restarted = create_app(bootstrap_admin=False).test_client()
+    restarted.set_cookie(cookie_name, cookie.value)
+    clock += 29 * 86400
+    assert restarted.get("/login").status_code == 302
+    status = restarted.get("/api/auth/me")
+    assert status.json["username"] == "remembered"
+    assert "Set-Cookie" not in status.headers
+    clock += 2 * 86400
+    assert restarted.get("/api/auth/me").json["logged_in"] is False
+
+
+def test_session_only_logins_and_existing_cookies_keep_the_short_lifetime(app, monkeypatch):
+    from casino.users import session_marker
+
+    client = app.test_client()
+    register(client, "shortsession")
+    cookie_name = app.config["SESSION_COOKIE_NAME"]
+    now = int(time())
+    clock = now - 8 * 60 * 60 - 1
+    monkeypatch.setattr(TimestampSigner, "get_timestamp", lambda self: clock)
+    response = client.post("/api/auth/login", json={
+        "username": "shortsession", "password": DEFAULT_PASSWORD, "remember": False,
+    })
+    assert response.status_code == 200
+    assert client.get_cookie(cookie_name).expires is None
+
+    serializer = app.session_interface.get_signing_serializer(app)
+    old_cookie = serializer.dumps({
+        "username": "shortsession", "account": session_marker("shortsession", app.secret_key),
+    })
+    original = app.test_client()
+    original.set_cookie(cookie_name, old_cookie)
+    clock = now
+    assert client.get("/api/stats").status_code == 401
+    assert original.get("/api/stats").status_code == 401
 
 
 # ---------------------------------------------------------------------------

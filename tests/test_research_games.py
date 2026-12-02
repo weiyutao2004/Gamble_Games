@@ -1,11 +1,12 @@
 from itertools import combinations
-from math import perm
+from math import comb, perm
 
 import pytest
 
 from casino.games.videopoker import payoff_for_hand
 from casino.research.baccarat_compare import outcome_counts
 from casino.research.hand_decisions import video_poker_holds
+from casino.research.holdem_draws import holdem_draw_odds
 from casino.research.holdem_equity import _DECK, _cards
 
 
@@ -82,6 +83,38 @@ def test_weighted_holdem_reports_equal_weight_sensitivity(admin_client):
     assert data["equal_ev"] == 50
     assert data["call_ev"] == 100
     assert sum(item["net"] * item["probability"] for item in data["distribution"]) * 50 == 100
+
+
+def test_holdem_draw_odds_flop_turn_and_backdoor(admin_client):
+    url = "/api/research/holdem_draws"
+    query = {"hand": "As Ks", "board": "7s 2s Qd"}
+    response = admin_client.get(url, query_string=query)
+    assert response.status_code == 200
+    flop = response.json["data"]
+    assert flop["street"] == "flop" and flop["unseen"] == 47
+    flush = flop["rows"][0]
+    assert flush["kind"] == "flush" and flush["outs"] == 9
+    assert flush["next_card"] == pytest.approx(9 / 47)
+    assert flush["by_river"] == pytest.approx(1 - comb(38, 2) / comb(47, 2))
+
+    turn = holdem_draw_odds("As Ks", "7s 2s Qd 9h")
+    assert turn["street"] == "turn" and turn["unseen"] == 46
+    assert turn["rows"][0]["next_card"] == turn["rows"][0]["by_river"] == pytest.approx(9 / 46)
+    backdoor = holdem_draw_odds("As Ks", "7s 2h Qd")["rows"][0]
+    assert backdoor["outs"] == 0 and backdoor["next_card"] == 0
+    assert backdoor["by_river"] == pytest.approx(comb(10, 2) / comb(47, 2))
+    assert admin_client.get(url, query_string={**query, "board": "As 2s Qd"}).status_code == 400
+
+
+def test_holdem_draw_odds_straights_and_made_hands():
+    straight = holdem_draw_odds("7c 8d", "6s 9h Ac")["rows"][1]
+    assert straight["outs"] == 8
+    assert straight["next_card"] == pytest.approx(8 / 47)
+    assert straight["by_river"] == pytest.approx(1 - comb(39, 2) / comb(47, 2))
+    wheel = holdem_draw_odds("As 2h", "3d 4c Qh Ks")["rows"][1]
+    assert wheel["outs"] == 4 and wheel["by_river"] == pytest.approx(4 / 46)
+    made = holdem_draw_odds("As Ks", "Qs Js Ts")
+    assert all(row["made"] and row["next_card"] == row["by_river"] == 1 for row in made["rows"])
 
 
 def test_full_distribution_distinguishes_partial_payouts_and_flat_stakes(admin_client):

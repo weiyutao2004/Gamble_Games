@@ -25,6 +25,7 @@ document.getElementById("form-login").addEventListener("submit", async (e) => {
     const r = await post("/api/auth/login", {
         username: document.getElementById("login-username").value,
         password: document.getElementById("login-password").value,
+        remember: document.getElementById("login-remember").checked,
     });
     if (r.ok) enter(); else showError(r.error || tr("登录失败"));
 });
@@ -38,6 +39,7 @@ document.getElementById("form-register").addEventListener("submit", async (e) =>
     const r = await post("/api/auth/register", {
         username: document.getElementById("reg-username").value,
         password: pw,
+        remember: document.getElementById("reg-remember").checked,
     });
     if (r.ok) enter(); else showError(r.error || tr("注册失败"));
 });

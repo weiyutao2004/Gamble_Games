@@ -129,28 +129,10 @@ body {
     background: repeating-linear-gradient(45deg, #2a4a8f, #2a4a8f 6px, #1d3a73 6px, #1d3a73 12px);
     color: transparent;
 }
-.p-card.held {
-    box-shadow: 0 0 0 3px var(--casino-gold), 0 3px 6px rgba(0, 0, 0, 0.4);
-    transform: translateY(-4px);
-    cursor: pointer;
-}
 /* 赌场德州：摊牌后高亮参与最终牌型的那 5 张，让玩家看懂赢在哪 */
 .p-card.in-best-hand {
     box-shadow: 0 0 0 3px #47c27b, 0 3px 6px rgba(0, 0, 0, 0.4);
     transform: translateY(-3px);
-}
-.p-card.holdable { cursor: pointer; }
-.p-card.holdable:hover { box-shadow: 0 0 0 2px #8a93a6, 0 3px 6px rgba(0, 0, 0, 0.4); }
-.vp-hold-badge {
-    position: absolute;
-    top: -8px; right: -8px;
-    background: var(--casino-gold);
-    color: #111;
-    font-size: 0.65rem;
-    font-weight: 700;
-    line-height: 1;
-    padding: 3px 6px;
-    border-radius: 999px;
 }
 .p-card { position: relative; }
 
@@ -495,10 +477,11 @@ body {
     margin-top: .28rem;
 }
 .poker-seat-reveal .p-card {
-    width: 1.55rem;
-    height: 2.05rem;
+    width: clamp(1.75rem, 3vw, 2.3rem);
+    height: auto;
+    aspect-ratio: 46 / 64;
     border-radius: .25rem;
-    font-size: .76rem;
+    font-size: clamp(.86rem, 1.55vw, 1.15rem);
 }
 .poker-showdown-rank { margin-top: .2rem; color: var(--poker-amber); }
 .poker-seat-status { color: var(--poker-muted); }
@@ -592,11 +575,11 @@ body {
     display: grid;
     grid-template-columns: repeat(5, minmax(0, 1fr));
     gap: clamp(.2rem, 1vw, .5rem);
-    width: min(100%, 18rem);
+    width: min(100%, 21.75rem);
     margin: .3rem 0;
 }
 .poker-board-slot { aspect-ratio: 46 / 64; border-radius: .35rem; outline: 1px dashed #a9d5c886; outline-offset: -1px; }
-.poker-board-slot .p-card { width: 100%; height: 100%; font-size: clamp(.85rem, 2.4vw, 1.35rem); }
+.poker-board-slot .p-card { width: 100%; height: 100%; font-size: clamp(1.04rem, 2.6vw, 1.75rem); }
 .poker-pot {
     display: flex;
     gap: .5rem;
@@ -624,7 +607,14 @@ body {
 .poker-hand-label, .poker-action-hint, .poker-buy-in label { color: #edf4f2; font-weight: 700; font-size: .88rem; }
 .poker-own-meta, .poker-raise-hint { color: var(--poker-muted); font-size: .75rem; }
 .poker-hole { min-height: 0; margin: .35rem 0; }
-.poker-hole .p-card { width: 2.25rem; height: 3rem; font-size: .94rem; }
+.poker-hole .p-card {
+    width: 4rem;
+    height: auto;
+    aspect-ratio: 46 / 64;
+    font-size: 1.75rem;
+    font-weight: 800;
+    letter-spacing: -.035em;
+}
 .poker-quick-actions {
     display: grid;
     grid-template-columns: minmax(0, 1fr) minmax(0, 1.65fr) minmax(0, 1fr);
@@ -648,13 +638,27 @@ body {
 }
 .poker-raise {
     display: grid;
-    grid-template-columns: auto minmax(0, 1fr);
-    gap: .2rem .5rem;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 10rem);
+    gap: .25rem .65rem;
     align-items: center;
 }
+.poker-raise-slider {
+    min-width: 0;
+    width: 100%;
+    min-height: 2.5rem;
+    margin: 0;
+    accent-color: var(--poker-amber);
+    cursor: ew-resize;
+}
+.poker-raise-slider:disabled { cursor: default; }
+.poker-raise-slider:focus-visible { outline: 2px solid var(--poker-mint); outline-offset: -2px; border-radius: .45rem; }
 .poker-raise label { font-size: .8rem; }
-.poker-raise-hint { grid-column: 2; }
-.poker-raise-fields, .poker-buy-in-fields { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .4rem; }
+.poker-raise-hint { grid-column: 1 / -1; text-align: end; }
+.poker-raise-fields { display: flex; align-items: center; gap: .35rem; min-width: 0; }
+.poker-raise-fields label { flex: none; }
+.poker-raise-fields input { padding-inline: .35rem; font-variant-numeric: tabular-nums; }
+.poker-raise-fields .form-control[aria-invalid="true"] { border-color: var(--bs-danger-text-emphasis); }
+.poker-buy-in-fields { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .4rem; }
 .poker-buy-in-fields .btn { padding-inline: .8rem; }
 .poker-buy-in-fields { max-width: 16rem; }
 .poker-room .form-control { min-width: 0; background: #101a22; border-color: #4a5d66; color: #f4f7f8; }
@@ -692,7 +696,8 @@ body {
         grid-template-rows: auto;
     }
     .poker-table[data-seats="4"] {
-        grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr) minmax(0, 1fr);
+        grid-template-areas: "west north east" "center center center" ". south .";
+        grid-template-rows: auto;
     }
     .poker-table[data-seats="3"] {
         grid-template-areas: "northwest . northeast" "center center center" ". south .";
@@ -703,8 +708,6 @@ body {
     .poker-table[data-seats="1"] {
         grid-template-areas: "center center center" ". south .";
     }
-    .poker-table[data-seats="4"] .poker-community-cards { width: 100%; }
-    .poker-table[data-seats="4"] .poker-board-slot .p-card { font-size: .74rem; }
     .poker-table::before { inset: 9% 2% 9%; border-width: 5px; border-radius: 47% / 37%; }
     .poker-table::after { inset: 12% 5%; border-radius: 47% / 37%; }
     .poker-seat { min-height: 3rem; padding: .32rem .25rem; font-size: .68rem; }
@@ -713,12 +716,12 @@ body {
     .poker-total-label { font-size: .64rem; }
     .poker-seat-total strong { font-size: .88rem; }
     .poker-center { padding: .36rem 0 .5rem; }
-    .poker-community-cards { width: min(82%, 14rem); }
+    .poker-community-cards { width: min(100%, 15rem); }
     .poker-controls, .poker-buy-in { grid-template-columns: 1fr; padding: .65rem; gap: .55rem; }
     .poker-hand { display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; }
     .poker-hand-label { white-space: nowrap; }
     .poker-hole { margin: 0; }
-    .poker-hole .p-card { width: 1.75rem; height: 2.35rem; font-size: .8rem; }
+    .poker-hole .p-card { width: 3rem; font-size: 1.35rem; }
 }
 .casino-navbar .navbar-brand { white-space: normal; font-size: clamp(1rem, 2vw, 1.25rem); }
 .casino-navbar .navbar-brand small { font-size: .68em; white-space: normal; }
@@ -839,17 +842,7 @@ body {
     font-size: .88rem;
 }
 .poker-call-amount strong { color: #fff; font-size: 1.22rem; }
-.poker-raise-presets {
-    grid-column: 2;
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: .32rem;
-}
-.poker-controls .poker-raise-presets .btn {
-    min-height: 2rem;
-    font-size: .78rem;
-}
-.poker-raise-presets [aria-pressed="true"], .poker-replay-streets [aria-pressed="true"] {
+.poker-replay-streets [aria-pressed="true"] {
     background: #d4eddf;
     border-color: #d4eddf;
     color: #172d25;

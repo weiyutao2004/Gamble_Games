@@ -147,8 +147,9 @@ def session_username():
     return None
 
 
-def _sign_in(username):
+def _sign_in(username, *, remember):
     session.clear()
+    session.permanent = remember
     session["username"] = username
     session["account"] = users_mod.session_marker(username, current_app.secret_key)
 
@@ -223,7 +224,7 @@ def api_auth_register():
     except AuthError as exc:
         return jsonify({"ok": False, "error": str(exc)}), 400
     players.get(user["username"]).save()   # 生成初始积分存档
-    _sign_in(user["username"])
+    _sign_in(user["username"], remember=data.get("remember") is True)
     return jsonify({"ok": True, "username": user["username"], "role": user.get("role", "player")})
 
 
@@ -236,7 +237,7 @@ def api_auth_login():
         user_info = users_mod.verify_login(data.get("username"), data.get("password"))
     except AuthError as exc:
         return jsonify({"ok": False, "error": str(exc)}), 400
-    _sign_in(user_info["username"])
+    _sign_in(user_info["username"], remember=data.get("remember") is True)
     return jsonify({
         "ok": True,
         "username": user_info["username"],
@@ -386,8 +387,8 @@ def api_play(gid):
             _finalize(player, game.id, state)
 
         state = dict(state)
-        if gid == "blackjack":
-            _with_blackjack_controls(state, player)
+        if gid in ("blackjack", "holdem"):
+            _with_game_hints(gid, state, player)
         state["phase"] = "settled" if state.get("settled", False) else "playing"
         player.save()
         # steps：一次性游戏取自 _steps；多步游戏（state["steps"]）在手牌/结算时生成
@@ -442,8 +443,8 @@ def api_action(gid):
             state["phase"] = "settled"
         else:
             state["phase"] = "playing"
-        if gid == "blackjack":
-            _with_blackjack_controls(state, player)
+        if gid in ("blackjack", "holdem"):
+            _with_game_hints(gid, state, player)
         player.save()
         return jsonify({"ok": True, "steps": state.get("steps", []), "data": state, "player": player_brief(player)})
     except GameError as exc:
@@ -488,14 +489,15 @@ def api_game_state(gid):
     if getter is None:
         return jsonify({"ok": True, "active": False})
     view = getter()
-    if gid == "blackjack" and view["active"]:
-        _with_blackjack_controls(view["data"], current_player())
+    if gid in ("blackjack", "holdem") and view["active"]:
+        _with_game_hints(gid, view["data"], current_player())
     return jsonify({"ok": True, **view})
 
 
-def _with_blackjack_controls(state, player):
+def _with_game_hints(gid, state, player):
     state["hint_access"] = users_mod.get_user(player.pid)["research_access"]
-    state["can_double"] = state["can_double"] and player.credits >= state["total_bet"]
+    if gid == "blackjack":
+        state["can_double"] = state["can_double"] and player.credits >= state["total_bet"]
 
 
 @bp.get("/api/games/blackjack/hint")
@@ -777,8 +779,10 @@ def api_rooms():
 @require_login
 def api_room_state(rid):
     """房间状态（轮询入口）：顺带把当前玩家标为在线。"""
+    username = session["username"]
     try:
-        return jsonify(room_manager.state(rid, session["username"]))
+        view = room_manager.state(rid, username)
+        return jsonify({**view, "hint_access": users_mod.get_user(username)["research_access"]})
     except RoomError as exc:
         return jsonify({"ok": False, "error": str(exc)}), 404
 
@@ -865,6 +869,12 @@ def api_practice_command(command):
     data = request.get_json(silent=True) or {}
     if command == "start":
         room = _practice_tables.start(owner, user["username"], data.get("bots", 3), data.get("mode", "practice"))
+    elif command == "switch":
+        turn = data.get("turn")
+        if not isinstance(turn, str):
+            raise PracticeError("牌局已更新，请查看最新回合。", 409)
+        room = _practice_tables.start(owner, user["username"], data.get("bots", 3), data.get("mode"),
+                                      replace_turn=turn)
     elif command == "close":
         refunded = _practice_tables.close(owner, data.get("turn"))
         return jsonify({"ok": True, "room": None, "refunded": refunded, "hint_access": user["research_access"]})
@@ -901,15 +911,7 @@ def api_practice_hint():
         return denied
     _, owner = _practice_user()
     turn = request.args.get("turn")
-    with _practice_tables.table(owner) as table:
-        if table is None:
-            raise PracticeError("请先开一张练习桌。", 409)
-        table.verify_turn(turn)
-        if table.hint_cache is None:
-            with _practice_tables.calculation():
-                hint = table.hint()
-        else:
-            hint = table.hint()
+    hint = _practice_tables.hint(owner, turn)
     return _research_access_error() or jsonify({"ok": True, "turn": turn, "hint": hint})
 
 
@@ -1300,6 +1302,16 @@ def _research_response(topic):
         except (_BadArg, ValueError) as exc:
             return jsonify({"ok": False, "error": str(exc)}), 400
         return jsonify({"ok": True, "data": data})
+    if topic == "holdem_draws":
+        from ..research.holdem_draws import holdem_draw_odds
+
+        try:
+            hand, board = (request.args.get(key, "") for key in ("hand", "board"))
+            if len(hand) > 24 or len(board) > 48:
+                raise _BadArg("牌面输入过长。")
+            return jsonify({"ok": True, "data": holdem_draw_odds(hand, board)})
+        except (_BadArg, ValueError) as exc:
+            return jsonify({"ok": False, "error": str(exc)}), 400
     if topic in ("holdem_equity", "kelly_experiment"):
         from ..research.holdem_equity import call_equity
         from ..research.kelly_experiment import experiment

@@ -68,10 +68,11 @@ def test_production_requires_secrets_and_secures_existing_admin(app, monkeypatch
     client = production.test_client()
     kwargs = {"base_url": "https://casino.test", "environ_overrides": {"REMOTE_ADDR": "192.0.2.17"}}
     assert client.post("/api/auth/login", json={"username": ADMIN_USERNAME, "password": ADMIN_PASSWORD}, **kwargs).status_code == 400
-    response = client.post("/api/auth/login", json={"username": ADMIN_USERNAME, "password": password}, **kwargs)
+    response = client.post("/api/auth/login",
+                           json={"username": ADMIN_USERNAME, "password": password, "remember": True}, **kwargs)
     assert response.status_code == 200
     cookie = response.headers["Set-Cookie"]
-    assert "Secure" in cookie and "HttpOnly" in cookie and "SameSite=Lax" in cookie
+    assert "Secure" in cookie and "HttpOnly" in cookie and "SameSite=Lax" in cookie and "Expires=" in cookie
     assert client.get("/admin", **kwargs).status_code == 200
     assert client.get("/api/research/simulate?n=50001", **kwargs).status_code == 400
     production.config["AUTH_REQUEST_LIMIT"] = 2

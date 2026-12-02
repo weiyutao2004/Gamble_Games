@@ -95,6 +95,14 @@ function buildVideoHoldForm(pane, openDistribution) {
                 distributionButton(tr("电子梭哈") + " · " + (row.cards.join(" ") || tr("全换")), row.distribution, openDistribution)])));
 }
 
+function buildHoldemDrawsForm(pane) {
+    researchExperimentForm(pane, "holdem_draws",
+        "输入两张底牌和翻牌或转牌的公共牌，比较同花和顺子的完成概率。",
+        [researchField("自己的底牌", "hand", "As Ks", researchCards),
+            researchField("公共牌", "board", "7s 2s Qd", researchCards)],
+        "计算听牌概率", renderHoldemDrawOdds);
+}
+
 function buildDealerHoldemForm(pane, openDistribution) {
     const actions = { "4x": "现在下 4 倍", "3x": "现在下 3 倍", "2x": "现在下 2 倍", "1x": "现在下 1 倍",
         wait_2x: "过牌，翻牌固定下 2 倍", wait_1x: "过牌，河牌固定下 1 倍", fold: "弃牌" };

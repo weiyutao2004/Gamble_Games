@@ -108,12 +108,14 @@ class VideoPoker(BaseGame):
         self.session.setdefault("multiplier", mult)
         self.session.setdefault("hand_name", name)
         result = self._state(desc, won=won, amount=amount, settled=True)
-        result["steps"] = []
-        for idx, c in enumerate(new_hand):
-            if idx not in hi:
-                result["steps"].append(GameStep(len(result["steps"]), "deal", {"zone": "player", "card": str(c)}).to_dict())
-        fp = {k: v for k, v in result.items() if k != "steps"}
-        result["steps"].append(GameStep(len(result["steps"]), "result", fp).to_dict())
+        steps = []
+        for index, card in enumerate(new_hand):
+            if index not in hi:
+                steps.append(GameStep(len(steps), "reveal", {
+                    "zone": "player", "card": str(card), "index_in_hand": index,
+                }).to_dict())
+        steps.append(GameStep(len(steps), "result", result.copy()).to_dict())
+        result["steps"] = steps
         self.session = None
         return result
 

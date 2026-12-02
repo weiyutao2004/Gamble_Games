@@ -44,6 +44,10 @@
                             <label for="login-password" class="form-label small text-secondary">{{ _("密码") }}</label>
                             <input type="password" class="form-control" id="login-password" autocomplete="current-password" required>
                         </div>
+                        <div class="form-check mb-3">
+                            <input class="form-check-input" type="checkbox" id="login-remember" checked>
+                            <label class="form-check-label" for="login-remember">{{ _("在此设备保持登录 30 天") }}</label>
+                        </div>
                         <button type="submit" class="btn btn-warning w-100">{{ _("进入赌场") }}</button>
                     </form>
                 </div>
@@ -62,6 +66,10 @@
                             <label for="reg-password2" class="form-label small text-secondary">{{ _("确认密码") }}</label>
                             <input type="password" class="form-control" id="reg-password2" autocomplete="new-password" required>
                         </div>
+                        <div class="form-check mb-3">
+                            <input class="form-check-input" type="checkbox" id="reg-remember" checked>
+                            <label class="form-check-label" for="reg-remember">{{ _("在此设备保持登录 30 天") }}</label>
+                        </div>
                         <button type="submit" class="btn btn-warning w-100">{{ _("注册并进入") }}</button>
                     </form>
                 </div>
@@ -75,9 +83,9 @@
     <div class="alert alert-danger mt-3 py-2 small" id="login-error" role="alert" style="display:none"></div>
 </main>
 
-{% if ui_lang == "en" %}<script src="{{ url_for('english_script') }}"></script>{% endif %}
+{% if ui_lang == "en" %}<script src="{{ url_for('english_script', v=16) }}"></script>{% endif %}
 <script src="{{ url_for('static', filename='js/locale.js') }}?v=1"></script>
 <script src="{{ url_for('static', filename='vendor/bootstrap/js/bootstrap.bundle.min.js') }}"></script>
-<script src="{{ url_for('static', filename='js/login.js') }}?v=10"></script>
+<script src="{{ url_for('static', filename='js/login.js') }}?v=11"></script>
 </body>
 </html>

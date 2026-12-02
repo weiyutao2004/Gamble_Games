@@ -69,7 +69,7 @@ async function playSteps(ctl, steps) {
         if (s.type === "result") continue;           // 结果由统一定制展示
         const handler = handlers[s.type];
         if (handler) await handler(ctl, s.data, s);
-        await sleep(stepDelay(s.type));
+        await sleep(ctl.stepDelays?.[s.type] ?? stepDelay(s.type));
     }
 }
 
@@ -503,86 +503,122 @@ function buildBlackjackHint(ctl) {
 
 /* ============ 电子梭哈：发牌 -> 点牌持牌 -> 换牌 -> 按牌型派彩 ============ */
 gameRenderers.videopoker = (ctl) => {
-    const panel = el("section", { class: "game-panel multi-step-panel" });
-    ctl.betArea = el("div", { class: "game-control-tray" },
-        el("div", { class: "bet-row" },
-            el("label", { for: "solo-bet", text: tr("下注积分") }),
-            ctl.bet = el("input", { id: "solo-bet", type: "number", value: "100", min: ctl.game.min_bet, step: "10" }),
-            ctl.dealBtn = el("button", { class: "btn btn-warning", text: tr("🃏 发牌"), onClick: doDeal })));
-
-    // 过程区：玩家 5 张牌（可点击持牌）
-    ctl.playerZone = el("div", { class: "cards min-height" });
-    const [handLabel] = mountSoloCardTable(ctl, panel,
-        [[tr("手牌"), ctl.playerZone]], renderState);
-
+    const panel = el("section", { class: "game-panel vp-panel" });
     const holds = new Set();
+    const handLabel = el("h2", { id: "vp-hand-label", class: "vp-hand-label", text: tr("手牌"), "aria-live": "polite" });
+    const wager = el("span", { class: "vp-wager", hidden: "" });
+    const result = el("div", { class: "vp-result", role: "status" });
+    const slots = Array.from({ length: 5 }, (_, index) => {
+        const suit = el("span", { class: "vp-suit" });
+        const face = el("span", { class: "vp-card-face", "aria-hidden": "true", hidden: "" }, suit);
+        const badge = el("span", { class: "vp-hold-badge", "aria-hidden": "true", hidden: "", text: tr("已保留") });
+        const button = el("button", { type: "button", class: "vp-card", disabled: "",
+            "aria-label": tr`第 ${index + 1} 张牌`, "aria-pressed": "false", onClick: () => toggleHold(index) }, face, badge);
+        return { button, face, suit, badge };
+    });
+    const rack = el("div", { class: "vp-cards", role: "group", "aria-labelledby": "vp-hand-label" },
+        ...slots.map((slot) => slot.button));
 
+    const holdCount = el("span", { class: "vp-hold-count", "aria-live": "polite" });
+    const drawButton = el("button", { type: "button", class: "btn vp-primary", onClick: doDraw });
+    ctl.roundActions = el("fieldset", { class: "vp-tray", hidden: "" }, holdCount, drawButton);
+    ctl.bet = el("input", { id: "solo-bet", type: "number", value: "100", min: ctl.game.min_bet, step: "10" });
+    ctl.dealBtn = el("button", { type: "button", class: "btn vp-primary", text: tr("发牌"), onClick: doDeal });
+    ctl.betArea = el("div", { class: "vp-tray" },
+        el("div", { class: "bet-row" }, el("label", { for: "solo-bet", text: tr("下注积分") }), ctl.bet), ctl.dealBtn);
+
+    const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    ctl.stepDelays = { deal: reduceMotion ? 0 : 215, reveal: reduceMotion ? 0 : 340 };
     ctl.stepHandlers = {
-        deal: (c, d) => dealCardInto(c.playerZone, d.card, d.hidden),
+        deal: (_ctl, data, step) => showCard(step.index, data.card, "vp-deal"),
+        reveal: (_ctl, data) => showCard(data.index_in_hand, data.card, "vp-flip"),
     };
+
+    panel.append(el("div", { class: "vp-screen" },
+        el("header", { class: "vp-screen-header" }, handLabel, wager), rack),
+        ctl.roundActions, ctl.betArea, result);
+    ctl.container.append(panel);
+    restoreSoloGame(ctl, renderState);
 
     async function doDeal() {
         const bet = parseInt(ctl.bet.value, 10);
         if (!bet || bet <= 0) { ctl.showToast(tr("请输入有效下注金额"), "error"); return; }
         await playSoloStep(ctl, "play", { bet, options: {} }, renderState, () => {
             holds.clear();
-            ctl.playerZone.replaceChildren();
-            handLabel.textContent = tr("手牌");
+            for (const [index, slot] of slots.entries()) {
+                showCard(index, "");
+                slot.button.disabled = true;
+                paintHold(index);
+            }
+            wager.textContent = tr`下注 ${Num(bet)} 积分`;
+            wager.hidden = false;
+            handLabel.textContent = tr("正在发牌…");
+            result.replaceChildren();
         });
     }
 
     async function doDraw() {
-        await playSoloStep(ctl, "action", { action: "draw", options: { holds: [...holds].sort() } }, renderState);
+        const orderedHolds = [...holds].sort((a, b) => a - b);
+        await playSoloStep(ctl, "action", { action: "draw", options: { holds: orderedHolds } }, renderState, () => {
+            for (const slot of slots) slot.button.disabled = true;
+            if (orderedHolds.length < slots.length) handLabel.textContent = tr("正在换牌…");
+        });
     }
 
-    function toggleHold(i, cardEl) {
-        if (holds.has(i)) {
-            holds.delete(i);
-            cardEl.classList.remove("held");
-            const badge = cardEl.querySelector(".vp-hold-badge");
-            if (badge) badge.remove();
-        } else {
-            holds.add(i);
-            cardEl.classList.add("held");
-            cardEl.appendChild(el("span", { class: "vp-hold-badge", text: tr("持") }));
-        }
+    function showCard(index, card, animation) {
+        const slot = slots[index];
+        if (slot.button.dataset.card === card) return;
+        slot.button.dataset.card = card;
+        slot.face.hidden = !card;
+        slot.face.className = animation ? `vp-card-face ${animation}` : "vp-card-face";
+        slot.face.dataset.rank = card.slice(0, -1);
+        slot.face.dataset.suit = card.slice(-1);
+        slot.suit.textContent = slot.face.dataset.suit;
+        slot.button.classList.toggle("vp-card-red", /[♥♦]/.test(card));
+        slot.button.setAttribute("aria-label", card || tr`第 ${index + 1} 张牌`);
+    }
+
+    function paintHold(index) {
+        const { button, badge } = slots[index];
+        const held = holds.has(index);
+        button.setAttribute("aria-pressed", String(held));
+        badge.hidden = !held;
+    }
+
+    function toggleHold(index) {
+        if (ctl.dealBtn.disabled || slots[index].button.disabled) return;
+        if (holds.has(index)) holds.delete(index);
+        else holds.add(index);
+        paintHold(index);
+        updateDrawControls();
+    }
+
+    function updateDrawControls() {
+        holdCount.textContent = tr`已保留 ${holds.size} / ${slots.length} 张`;
+        const remaining = slots.length - holds.size;
+        drawButton.textContent = remaining ? tr`换 ${remaining} 张牌` : tr("完成本局");
     }
 
     function renderState(state) {
+        state.hand.cards.forEach((card, index) => showCard(index, card));
+        for (const slot of slots) slot.button.disabled = !state.can_draw;
         ctl.betArea.hidden = !state.settled;
-        ctl.playerZone.innerHTML = "";
-        state.hand.cards.forEach((c, i) => {
-            const elm = dealCardInto(ctl.playerZone, c, false);
-            if (state.can_draw) {
-                elm.classList.add("holdable");
-                elm.addEventListener("click", () => toggleHold(i, elm));
-                if (holds.has(i)) {
-                    elm.classList.add("held");
-                    elm.appendChild(el("span", { class: "vp-hold-badge", text: tr("持") }));
-                }
-            }
-        });
-        const box = el("div", { class: "mt-2" });
-        if (state.settled) {
-            box.append(resultBanner(state));
-            box.append(el("div", { class: "small text-secondary mt-1",
-                text: tr`最终牌型：${state.hand?.name || "--"}${state.multiplier ? `（+${state.multiplier}:1）` : ""}` }));
-        } else {
-            const row = el("div", { class: "bj-controls" },
-                el("button", { class: "btn btn-outline-light", text: tr("🔄 换牌（重发未保留的牌）"), onClick: doDraw }));
-            box.append(row);
-            if (state.events && state.events.length) box.append(el("div", { class: "bj-events", text: state.events.join(" · ") }));
+        ctl.roundActions.hidden = !state.can_draw;
+        if (state.can_draw) {
+            updateDrawControls();
+            ctl.roundActions.replaceChildren(holdCount, drawButton);
         }
-        handLabel.textContent = state.can_draw ? tr("点击要保留的牌（金色高亮），然后换牌") :
-            (state.settled ? tr("最终手牌") : tr("手牌"));
-        ctl.roundActions.replaceChildren(box);
+        handLabel.textContent = tr(state.can_draw ? "选择要保留的牌" : "最终手牌");
+        wager.textContent = tr`下注 ${Num(state.total_bet)} 积分`;
+        wager.hidden = false;
+        result.replaceChildren(...(state.settled ? [resultBanner(state)] : []));
     }
-
 };
 
 /* ====== 德州扑克（对庄版）：底注+盲注开局 -> 三条街择机下注（4x/3x -> 2x -> 1x）-> 摊牌 ====== */
 gameRenderers.holdem = (ctl) => {
     const panel = el("section", { class: "game-panel multi-step-panel" });
+    const hints = buildHoldemHintPanel(ctl.Api);
     ctl.betArea = el("div", { class: "game-control-tray" },
         el("div", { class: "bet-row" },
             el("label", { for: "solo-bet", text: tr("底注") }),
@@ -596,11 +632,11 @@ gameRenderers.holdem = (ctl) => {
     ctl.bet.addEventListener("input", updateHint);
     ctl.trips.addEventListener("input", updateHint);
 
-    ctl.dealerZone = el("div", { class: "cards min-height" });
-    ctl.boardZone = el("div", { class: "cards min-height" });
-    ctl.playerZone = el("div", { class: "cards min-height" });
+    ctl.dealerZone = el("div", { class: "cards min-height holdem-dealer-cards" });
+    ctl.boardZone = el("div", { class: "cards min-height holdem-board-cards" });
+    ctl.playerZone = el("div", { class: "cards min-height holdem-player-cards" });
     const [dealerHeading, boardHeading, playerHeading] = mountSoloCardTable(ctl, panel,
-        [[tr("庄家"), ctl.dealerZone], [tr("公共牌"), ctl.boardZone], [tr("你的底牌"), ctl.playerZone]], renderState);
+        [[tr("庄家"), ctl.dealerZone], [tr("公共牌"), ctl.boardZone], [tr("你的底牌"), ctl.playerZone]], renderState, hints.panel);
 
     ctl.stepHandlers = {
         deal: (c, d) => {
@@ -635,7 +671,7 @@ gameRenderers.holdem = (ctl) => {
 
     async function doAct(action, mult) {
         const options = action === "play" ? { mult } : {};
-        await playSoloStep(ctl, "action", { action, options }, renderState);
+        await playSoloStep(ctl, "action", { action, options }, renderState, hints.waitForBoard);
     }
 
     const STAGE_TEXT = {
@@ -713,6 +749,7 @@ gameRenderers.holdem = (ctl) => {
         boardHeading.textContent = boardLabel;
         playerHeading.textContent = tr("你的底牌") + (state.player.name ? `（${state.player.name}）` : "");
         ctl.roundActions.replaceChildren(box);
+        hints.update(state.player.cards, state.board.cards, state.hint_access === true && !state.settled);
     }
 
 };

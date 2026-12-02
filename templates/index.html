@@ -5,8 +5,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <title>{{ _("🎰 赌场游戏模拟器（纯学习娱乐）") }}</title>
     <link href="{{ url_for('static', filename='vendor/bootstrap/css/bootstrap.min.css') }}" rel="stylesheet">
-    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}?v=13">
-    <link rel="stylesheet" href="{{ url_for('static', filename='css/lobby.css') }}?v=2">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}?v=15">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/lobby.css') }}?v=5">
 </head>
 <body>
 
@@ -178,17 +178,18 @@
     </div>
 </div>
 
-{% if ui_lang == "en" %}<script src="{{ url_for('english_script', v=12) }}"></script>{% endif %}
+{% if ui_lang == "en" %}<script src="{{ url_for('english_script', v=15) }}"></script>{% endif %}
 <script src="{{ url_for('static', filename='js/locale.js') }}?v=1"></script>
 <script src="{{ url_for('static', filename='vendor/bootstrap/js/bootstrap.bundle.min.js') }}"></script>
 <script src="{{ url_for('static', filename='js/animation.js') }}?v=2"></script>
 <script src="{{ url_for('static', filename='js/main.js') }}?v=14"></script>
-<script src="{{ url_for('static', filename='js/games.js') }}?v=14"></script>
+<script src="{{ url_for('static', filename='js/holdem-hints.js') }}?v=1"></script>
+<script src="{{ url_for('static', filename='js/games.js') }}?v=17"></script>
 <script src="{{ url_for('static', filename='js/table.js') }}?v=12"></script>
-<script src="{{ url_for('static', filename='js/room.js') }}?v=18"></script>
+<script src="{{ url_for('static', filename='js/room.js') }}?v=20"></script>
 <script src="{{ url_for('static', filename='js/charts.js') }}?v=3"></script>
 <script src="{{ url_for('static', filename='js/research-experiments.js') }}?v=2"></script>
-<script src="{{ url_for('static', filename='js/research-games.js') }}?v=1"></script>
-<script src="{{ url_for('static', filename='js/research.js') }}?v=13"></script>
+<script src="{{ url_for('static', filename='js/research-games.js') }}?v=2"></script>
+<script src="{{ url_for('static', filename='js/research.js') }}?v=14"></script>
 </body>
 </html>

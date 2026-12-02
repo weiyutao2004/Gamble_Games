@@ -177,7 +177,7 @@ def test_api_returns_steps(client, game, options):
     assert data["data"]["total_bet"] == 100
 
 # ---------------------------------------------------------------------------
-# 电子梭哈：begin 发 5 张 deal；draw 产生新牌 deal + result
+# 电子梭哈：begin 发 5 张 deal；draw 翻开指定牌位的替换牌
 # ---------------------------------------------------------------------------
 def test_videopoker_begin_steps():
     g = VideoPoker(seed=1)
@@ -192,15 +192,20 @@ def test_videopoker_begin_steps():
     assert dealt == state["hand"]["cards"]
 
 
-def test_videopoker_draw_steps():
+@pytest.mark.parametrize("holds", [[], [0, 3], [0, 1, 2, 3, 4]])
+def test_videopoker_draw_steps(holds):
     g = VideoPoker(seed=2)
-    g.begin(100, {})
-    # 保留 0,1，换掉 2,3,4（3 张新牌）
-    res = g.action("draw", {"holds": [0, 1]})
+    original = g.begin(100, {})["hand"]["cards"]
+    res = g.action("draw", {"holds": holds})
     assert res["settled"] is True
-    steps = res.get("steps", [])
-    # 3 张新牌 deal + 1 result
-    deals = [s for s in steps if s["type"] == "deal"]
-    assert len(deals) == 3
-    assert steps[-1]["type"] == "result"
-    assert "won" in steps[-1]["data"]
+    steps = _valid_steps(res["steps"], "videopoker")
+    final = res["hand"]["cards"]
+    changed = [i for i in range(5) if i not in holds]
+    assert [step["type"] for step in steps[:-1]] == ["reveal"] * len(changed)
+    assert [step["data"] for step in steps[:-1]] == [
+        {"zone": "player", "card": final[i], "index_in_hand": i}
+        for i in changed
+    ]
+    assert all(original[i] == final[i] for i in holds)
+    assert all(original[i] != final[i] for i in changed)
+    assert steps[-1]["data"]["hand"]["cards"] == final

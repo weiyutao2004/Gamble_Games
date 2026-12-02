@@ -17,11 +17,14 @@
 - 超管账号初始积分为 0、允许为负，代表赌场盈亏账本（见 casino/house.py）。
 """
 import os
+from datetime import datetime, timedelta, timezone
 from math import isfinite
 from secrets import token_hex
 
 from flask import Flask, abort, redirect, render_template, request
 from flask.json.provider import DefaultJSONProvider
+from flask.sessions import SecureCookieSessionInterface
+from itsdangerous import BadSignature
 
 from casino.routes.api import bp as api_bp, session_username
 from casino.localization import configure_localization, ui_text
@@ -39,6 +42,28 @@ class CasinoJSONProvider(DefaultJSONProvider):
         kwargs.setdefault("parse_float", _finite_number)
         kwargs.setdefault("parse_constant", _finite_number)
         return super().loads(s, **kwargs)
+
+
+class LoginSessionInterface(SecureCookieSessionInterface):
+    """Keep the short session lifetime for logins that are not remembered."""
+
+    def open_session(self, app, request):
+        serializer = self.get_signing_serializer(app)
+        if serializer is None:
+            return None
+        cookie = request.cookies.get(self.get_cookie_name(app))
+        if not cookie:
+            return self.session_class()
+        try:
+            data, issued_at = serializer.loads(
+                cookie, max_age=int(app.permanent_session_lifetime.total_seconds()), return_timestamp=True,
+            )
+        except BadSignature:
+            return self.session_class()
+        age = datetime.now(timezone.utc) - issued_at
+        if not data.get("_permanent") and age >= app.config["LOGIN_SESSION_LIFETIME"]:
+            return self.session_class()
+        return self.session_class(data)
 
 
 def admin_credentials() -> tuple:
@@ -101,9 +126,14 @@ def create_app(rng_seed: int | None = None, bootstrap_admin: bool = True) -> Fla
 
     app = Flask(__name__)
     app.json = CasinoJSONProvider(app)
+    app.session_interface = LoginSessionInterface()
+    configured_secret = os.environ.get("CASINO_SECRET_KEY", "")
     app.config.update(
-        SECRET_KEY=token_hex(32),
+        SECRET_KEY=configured_secret if len(configured_secret.strip()) >= 32 else token_hex(32),
         SESSION_COOKIE_SAMESITE="Lax",
+        SESSION_REFRESH_EACH_REQUEST=False,
+        PERMANENT_SESSION_LIFETIME=timedelta(days=30),
+        LOGIN_SESSION_LIFETIME=timedelta(hours=8),
         MAX_CONTENT_LENGTH=config.MAX_REQUEST_BODY,
     )
     app.register_blueprint(api_bp)
@@ -190,7 +220,6 @@ def create_production_app() -> Flask:
     app.config.update(
         SECRET_KEY=secret_key,
         SESSION_COOKIE_SECURE=True,
-        PERMANENT_SESSION_LIFETIME=8 * 60 * 60,
         AUTH_REQUEST_LIMIT=12,
         RESEARCH_ROUND_LIMIT=50_000,
     )

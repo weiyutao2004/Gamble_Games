@@ -14,7 +14,8 @@ function buildResearchPanel() {
         ["baccarat", "百家乐", "三版本派彩、庄家优势和资金回撤", [
             ["版本与风险对比", (pane) => buildBaccaratResearch(pane, openDistribution)],
         ]],
-        ["holdem", "德州扑克", "多人跟注权益与单人各街决策", [
+        ["holdem", "德州扑克", "听牌概率、跟注权益与单人各街决策", [
+            ["听牌概率", buildHoldemDrawsForm],
             ["多人桌 · 跟注 EV", (pane) => buildHoldemEquityForm(pane, openDistribution)],
             ["单人对庄 · 行动 EV", (pane) => buildDealerHoldemForm(pane, openDistribution)],
         ]],

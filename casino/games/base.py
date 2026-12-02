@@ -57,6 +57,7 @@ class GameStep:
 
     常用 type 约定（前端 games.js 对应实现动画）：
         "deal"   揭示(发)一张牌        data={"zone":"player|banker","card":"A♠","index_in_hand":0,"hidden":false}
+        "reveal" 原地翻开或更新一张牌  data={"zone":"player|dealer","card":"A♠"}，可指定 index_in_hand
         "dice"   亮出一颗骰子          data={"dice":5,"symbol":"⚄"}
         "shake"  骰盅晃动（纯动画占位）data={}
         "spin"   轮盘转动              data={"target":17,"color":"red"}

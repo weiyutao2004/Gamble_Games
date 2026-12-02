@@ -54,6 +54,29 @@ def test_practice_is_private_validates_turns_and_avoids_hiding_bot_progress(two_
     assert _view(alice, "close", turn=progressed["room"]["turn"])["room"] is None
 
 
+def test_free_practice_switch_keeps_the_old_table_if_buyin_fails(client):
+    from casino.store import players
+
+    free = _view(client, "start", bots=3)["room"]
+    player = players.get("alice")
+    player.credits = 1000
+    target = {"mode": "cash", "bots": 4, "turn": free["turn"]}
+    assert client.post(ROOM + "/switch", json=target).status_code == 409
+    assert _view(client)["room"]["turn"] == free["turn"]
+    assert player.credits == 1000
+    assert client.post(ROOM + "/switch", json={**target, "turn": "stale"}).status_code == 409
+
+    player.credits = 10000
+    cash = _view(client, "switch", **target)["room"]
+    assert cash["mode"] == "cash" and cash["max_seats"] == 5
+    assert cash["turn"] != free["turn"] and player.credits == 6000
+    assert client.post(ROOM + "/switch", json={"mode": "ranked", "turn": cash["turn"]}).status_code == 409
+    assert _view(client)["room"]["mode"] == "cash"
+    _view(client, "close", turn=cash["turn"])
+    assert player.credits == 10000
+    assert _view(client, "start", mode="ranked")["room"]["mode"] == "ranked"
+
+
 def test_lobby_resume_lists_only_the_players_own_active_games(app, two_clients, frozen_rooms, frozen_tables):
     alice, bob = two_clients
     url = "/api/active-games"
@@ -115,6 +138,22 @@ def test_hint_drops_result_when_access_revoked_during_calculation(client, admin_
     monkeypatch.setattr("casino.poker_strategy.estimate_hint", estimate)
     response = client.get(ROOM + "/hint", query_string={"turn": view["room"]["turn"]})
     assert response.status_code == 403 and "hint" not in response.json
+
+
+def test_practice_can_act_while_hint_is_computing(client, admin_client, monkeypatch):
+    monkeypatch.setattr("casino.poker_strategy.choose_action",
+                        lambda view, _: ("call" if view.to_call else "check", None))
+    assert admin_client.post("/api/admin/users/alice/research-access", json={"enabled": True}).status_code == 200
+    room = _human_turn(client, _view(client, "start", bots=3))["room"]
+
+    def estimate(*args):
+        action = "call" if room["me"]["can_call"] else "check"
+        assert _view(client, "act", action=action, turn=room["turn"])["room"]["turn"] != room["turn"]
+        return {"win": .5}
+
+    monkeypatch.setattr("casino.poker_strategy.estimate_hint", estimate)
+    response = client.get(ROOM + "/hint", query_string={"turn": room["turn"]})
+    assert response.status_code == 409 and "hint" not in response.json
 
 
 def test_bot_choice_and_hint_do_not_depend_on_hidden_cards():
