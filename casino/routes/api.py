@@ -11,6 +11,7 @@
     POST /api/games/<gid>/action     -> 多步游戏动作：hit / stand / double
     POST /api/games/<gid>/reset      -> 放弃多步对局，退还押注
     GET  /api/stats                  -> 当前玩家积分与统计
+    GET  /api/active-games           -> 当前玩家可继续的对局入口
     POST /api/reset                  -> 重置当前玩家与全部对局（仅管理员及以上；普通玩家不可自助重置）
     GET  /api/leaderboard            -> 全服排行榜（按净收益排序；有未归还注资的玩家整体后置）
     POST /api/loan/repay-injection   -> 归还赌场注资（注资=超管出资，须归还）
@@ -56,7 +57,7 @@ from time import monotonic
 from flask import Blueprint, current_app, jsonify, request, session
 from werkzeug.exceptions import BadRequest, RequestEntityTooLarge
 
-from ..games import get_game, drop_user_games, has_active_games
+from ..games import active_game_ids, get_game, drop_user_games, has_active_games
 from ..games.base import GameError
 from ..config import POKER_BIG_BLIND
 from ..store import initial_credits, players
@@ -385,6 +386,8 @@ def api_play(gid):
             _finalize(player, game.id, state)
 
         state = dict(state)
+        if gid == "blackjack":
+            _with_blackjack_controls(state, player)
         state["phase"] = "settled" if state.get("settled", False) else "playing"
         player.save()
         # steps：一次性游戏取自 _steps；多步游戏（state["steps"]）在手牌/结算时生成
@@ -439,6 +442,8 @@ def api_action(gid):
             state["phase"] = "settled"
         else:
             state["phase"] = "playing"
+        if gid == "blackjack":
+            _with_blackjack_controls(state, player)
         player.save()
         return jsonify({"ok": True, "steps": state.get("steps", []), "data": state, "player": player_brief(player)})
     except GameError as exc:
@@ -482,7 +487,64 @@ def api_game_state(gid):
     getter = getattr(game, "current_state", None)
     if getter is None:
         return jsonify({"ok": True, "active": False})
-    return jsonify({"ok": True, **getter()})
+    view = getter()
+    if gid == "blackjack" and view["active"]:
+        _with_blackjack_controls(view["data"], current_player())
+    return jsonify({"ok": True, **view})
+
+
+def _with_blackjack_controls(state, player):
+    state["hint_access"] = users_mod.get_user(player.pid)["research_access"]
+    state["can_double"] = state["can_double"] and player.credits >= state["total_bet"]
+
+
+@bp.get("/api/games/blackjack/hint")
+def api_blackjack_hint():
+    from ..research.hand_decisions import blackjack_actions
+
+    with state_lock:
+        denied = _research_access_error()
+        if denied:
+            return denied
+        game = get_game(session["username"], "blackjack")
+        view = game.current_state()
+        if not view["active"]:
+            return jsonify({"ok": False, "error": "本局已结束，请先下注并重新发牌"}), 409
+        state = view["data"]
+        hand = state["player"]["cards"]
+        dealer = state["dealer"]["cards"][0]
+        bet = state["total_bet"]
+        can_double = state["can_double"] and current_player().credits >= bet
+
+    analysis = blackjack_actions(" ".join(hand), dealer, bet, can_double=can_double)
+    rows = []
+    for row in analysis["rows"]:
+        outcomes = row["distribution"]
+        rows.append({
+            "action": row["action"],
+            "win_rate": sum(item["probability"] for item in outcomes if item["net"] > 0),
+            "tie_rate": sum(item["probability"] for item in outcomes if item["net"] == 0),
+            "ev": row["ev"],
+        })
+    return _research_access_error() or jsonify({
+        "ok": True, "hand": hand, "dealer": dealer, "bet": bet, "rows": rows,
+    })
+
+
+@bp.get("/api/active-games")
+def api_active_games():
+    """Return resumable views without joining or polling a table."""
+    user, owner = _practice_user()
+    has_practice = _practice_tables.has_table(owner)
+    username = user["username"]
+    with state_lock:
+        views = active_game_ids(username)
+        views.extend(f"table:{tid}" for tid in table_manager.pending_table_ids(username))
+        if room_manager.has_seat("holdem", username):
+            views.append("poker-room")
+    if has_practice:
+        views.append("poker-practice")
+    return jsonify({"ok": True, "views": views})
 
 
 @bp.post("/api/reset")

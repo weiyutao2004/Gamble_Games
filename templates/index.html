@@ -2,94 +2,96 @@
 <html lang="{{ ui_lang }}" data-bs-theme="dark">
 <head>
     <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <title>{{ _("🎰 赌场游戏模拟器（纯学习娱乐）") }}</title>
     <link href="{{ url_for('static', filename='vendor/bootstrap/css/bootstrap.min.css') }}" rel="stylesheet">
-    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}?v=12">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}?v=13">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/lobby.css') }}?v=2">
 </head>
 <body>
 
-<!-- 顶部状态栏 -->
-<nav class="navbar casino-navbar lobby-navbar">
-    <div class="container-fluid">
-        <div class="lobby-brand">
-            <span class="navbar-brand fw-bold">{{ _("🎰 赌场模拟器") }} <small class="text-secondary">{{ _("(仅学习娱乐，无真实金钱)") }}</small></span>
-            <a class="btn btn-sm btn-outline-light language-switch" id="language-switch" href="?lang={{ language_target }}" lang="{{ language_target }}">{{ language_label }}</a>
-        </div>
-
-        <div class="stats-bar" id="stats-bar">
-            <div class="stat">
-                <span class="stat-label">{{ _("玩家") }}</span>
-                <span class="stat-value text-info" id="stat-username">--</span>
+<div id="lobby">
+    <header class="lobby-topbar">
+        <div class="lobby-topbar-inner">
+            <div class="lobby-brand">
+                <span class="lobby-mark" aria-hidden="true">♠</span>
+                <span>{{ _("赌场模拟器") }}</span>
             </div>
-            <div class="stat">
-                <span class="stat-label">{{ _("积分") }}</span>
-                <span class="stat-value text-warning" id="stat-credits">--</span>
-            </div>
-            <div class="stat">
-                <span class="stat-label">{{ _("总局数") }}</span>
-                <span class="stat-value" id="stat-played">0</span>
-            </div>
-            <div class="stat">
-                <span class="stat-label">{{ _("胜率") }}</span>
-                <span class="stat-value" id="stat-winrate">--</span>
-            </div>
-            <div class="stat">
-                <span class="stat-label">{{ _("净收益") }}</span>
-                <span class="stat-value" id="stat-net">0</span>
-            </div>
-        </div>
-        <div class="lobby-actions">
-            <button class="btn btn-sm btn-outline-info" id="btn-leaderboard" title="{{ _('全服排行榜') }}">{{ _("🏆 排行榜") }}</button>
-            <button class="btn btn-sm btn-outline-info" id="btn-admin" title="{{ _('管理面板（仅管理员可见）') }}" style="display:none">{{ _("🛠️ 管理") }}</button>
-            <button class="btn btn-sm btn-outline-warning" id="btn-loan" title="{{ _('虚拟借贷与注资归还（仅学习娱乐）') }}">{{ _("🏦 借贷") }}</button>
-            <button class="btn btn-sm btn-outline-danger" id="btn-reset" title="{{ _('重置本人积分与统计（仅管理员及以上）') }}" style="display:none">{{ _("重置") }}</button>
-            <button class="btn btn-sm btn-outline-secondary" id="btn-logout" title="{{ _('退出登录') }}">{{ _("🚪 登出") }}</button>
-            <span id="bankrupt-badge" class="badge text-bg-danger" style="display:none" title="{{ _('资不抵债，无法下注') }}">{{ _("⚠️ 已破产") }}</span>
-        </div>
-    </div>
-</nav>
-
-<div class="container-fluid">
-    <div class="row">
-
-        <!-- 左侧游戏菜单 -->
-        <div class="col-12 d-md-none mobile-game-toggle">
-            <button type="button" class="btn btn-outline-light" data-bs-toggle="collapse" data-bs-target="#game-sidebar"
-                    aria-expanded="false" aria-controls="game-sidebar">{{ _("选择游戏") }}</button>
-        </div>
-        <aside class="col-lg-2 col-md-3 sidebar collapse d-md-block" id="game-sidebar">
-            <nav class="nav flex-column gap-1 mt-3" id="game-menu">
-                <p class="text-secondary small mb-1 px-2">{{ _("选择游戏") }}</p>
+            <nav class="lobby-nav" aria-label="{{ _('大厅导航') }}">
+                <button type="button" class="lobby-nav-link" id="btn-research" hidden>{{ _("概率研究") }}</button>
+                <button type="button" class="lobby-nav-link" id="btn-leaderboard">{{ _("排行榜") }}</button>
             </nav>
-            <footer class="sidebar-footer small text-secondary mx-2 mt-4">
-                {{ _("局域网多人版：每位玩家独立积分/统计；") }}<br>{{ _("数据保存在 data/players/<用户名>.json") }}
-            </footer>
-        </aside>
-
-        <!-- 主内容区 -->
-        <main class="col-lg-10 col-md-9 main-area">
-            <div id="welcome" class="welcome-card">
-                <h4>{{ _("👋 欢迎光临") }}</h4>
-                <p class="text-secondary">{{ _("从游戏菜单选择玩法。所有游戏仅使用虚拟积分。") }}</p>
-                <ul class="text-secondary small">
-                    <li>{{ _("百家乐：庄/闲/和，和盘 8:1") }}</li>
-                    <li>{{ _("骰宝：大/小/单/双/全围/点数") }}</li>
-                    <li>{{ _("二十一点：要牌/停牌/双倍（多步对局）") }}</li>
-                    <li>{{ _("轮盘：单号 / 红黑 / 区间") }}</li>
-                    <li>{{ _("扑克：梭哈比牌型") }}</li>
-                    <li>{{ _("老虎机：3×3 五条线") }}</li>
-                    <li>{{ _("电子梭哈：持牌换牌 / 按牌型派彩") }}</li>
-                    <li>{{ _("♠ 德州扑克：底注+盲注开局，三条街择机下注（4x/3x→2x→1x），与庄家比最强五张") }}</li>
-                    <li>{{ _("👥 多人牌桌：百家乐 / 骰宝 / 轮盘可与其他在线玩家同桌下注（同一局共享结果）") }}</li>
-                    <li>{{ _("🃏 德州扑克 · 多人对战：真人对赌（底池 / 行动顺序 / 加注弃牌 / 边池 / 摊牌）") }}</li>
-                    <li>{{ _("💸 赌场注资：超级管理员（赌场开设者）可从赌场账户注资给玩家，注资须在「借贷」弹窗归还") }}</li>
-                </ul>
+            <div class="lobby-account dropdown">
+                <span class="lobby-balance">{{ _("积分") }} <strong id="stat-credits">—</strong></span>
+                <button type="button" class="btn lobby-account-button dropdown-toggle" data-bs-toggle="dropdown" aria-expanded="false">
+                    <span id="stat-username">{{ _("账户") }}</span>
+                </button>
+                <div class="dropdown-menu dropdown-menu-end lobby-account-menu">
+                    <dl class="lobby-account-stats">
+                        <div><dt>{{ _("总局数") }}</dt><dd id="stat-played">0</dd></div>
+                        <div><dt>{{ _("胜率") }}</dt><dd id="stat-winrate">—</dd></div>
+                        <div><dt>{{ _("净收益") }}</dt><dd id="stat-net">0</dd></div>
+                    </dl>
+                    <hr class="dropdown-divider">
+                    <button type="button" class="dropdown-item" id="btn-loan">{{ _("借贷") }}</button>
+                    <button type="button" class="dropdown-item" id="btn-admin" hidden>{{ _("管理面板") }}</button>
+                    <button type="button" class="dropdown-item" id="btn-reset" hidden>{{ _("重置") }}</button>
+                    <a class="dropdown-item language-switch" href="?lang={{ language_target }}" lang="{{ language_target }}">{{ language_label }}</a>
+                    <button type="button" class="dropdown-item" id="btn-logout">{{ _("登出") }}</button>
+                </div>
             </div>
-            <div id="game-container"></div>
-        </main>
-    </div>
+        </div>
+    </header>
+    <main class="lobby-content">
+        <header class="lobby-heading">
+            <h1 id="lobby-title" tabindex="-1">{{ _("游戏大厅") }}</h1>
+            <p>{{ _("所有游戏均使用虚拟积分。") }}</p>
+            <span id="bankrupt-badge" class="badge text-bg-danger" hidden>{{ _("⚠️ 已破产") }}</span>
+        </header>
+        <section id="resume-area" class="lobby-resume" aria-labelledby="resume-title" hidden>
+            <h2 id="resume-title">{{ _("继续牌局") }}</h2>
+            <div id="resume-list"></div>
+        </section>
+        <section class="lobby-cards" id="game-menu" aria-label="{{ _('选择游戏') }}"></section>
+    </main>
 </div>
+
+<div id="game-shell" class="game-shell" hidden>
+    <header class="game-toolbar">
+        <button class="btn game-toolbar-button" type="button" id="btn-back-lobby">
+            <span aria-hidden="true">←</span> {{ _("大厅") }}
+        </button>
+        <h1 id="game-view-title" tabindex="-1"></h1>
+        <div class="game-toolbar-actions">
+            <span class="lobby-balance" id="game-wallet">{{ _("积分") }} <strong id="game-credits">—</strong></span>
+            <button class="btn game-toolbar-button" type="button" id="btn-fullscreen" hidden>
+                <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">
+                    <path class="fullscreen-enter" d="M9 4H4v5m11-5h5v5m0 6v5h-5m-11-5v5h5"/>
+                    <path class="fullscreen-exit" d="M4 9h5V4m6 0v5h5m0 6h-5v5m-6 0v-5H4"/>
+                </svg>
+                <span>{{ _("全屏") }}</span>
+            </button>
+            <div class="dropdown">
+                <button class="btn game-toolbar-button" type="button" data-bs-toggle="dropdown" aria-expanded="false" aria-label="{{ _('更多选项') }}">⋯</button>
+                <div class="dropdown-menu dropdown-menu-end">
+                    <div id="game-tools"></div>
+                    <button type="button" class="dropdown-item" id="btn-game-rules">{{ _("游戏规则") }}</button>
+                    <button type="button" class="dropdown-item" id="btn-game-modes" hidden>{{ _("切换模式") }}</button>
+                    <a class="dropdown-item language-switch" href="?lang={{ language_target }}" lang="{{ language_target }}">{{ language_label }}</a>
+                </div>
+            </div>
+        </div>
+    </header>
+    <main id="game-container"></main>
+</div>
+
+<dialog id="mode-dialog" class="game-dialog mode-dialog" aria-labelledby="mode-title">
+    <header class="game-dialog-header">
+        <h2 id="mode-title"></h2>
+        <button type="button" class="btn-close" aria-label="{{ _('关闭') }}" id="btn-close-modes"></button>
+    </header>
+    <div id="mode-list" class="mode-list"></div>
+</dialog>
 
 <div class="toast-container position-fixed top-0 end-0 p-3" id="toast-area"></div>
 <!-- 全局错误提示条：任何 JS 错误都会显示在这里，方便排查"点不动"等问题 -->
@@ -176,17 +178,17 @@
     </div>
 </div>
 
-{% if ui_lang == "en" %}<script src="{{ url_for('english_script', v=10) }}"></script>{% endif %}
+{% if ui_lang == "en" %}<script src="{{ url_for('english_script', v=12) }}"></script>{% endif %}
 <script src="{{ url_for('static', filename='js/locale.js') }}?v=1"></script>
 <script src="{{ url_for('static', filename='vendor/bootstrap/js/bootstrap.bundle.min.js') }}"></script>
-<script src="{{ url_for('static', filename='js/animation.js') }}?v=1"></script>
-<script src="{{ url_for('static', filename='js/main.js') }}?v=13"></script>
-<script src="{{ url_for('static', filename='js/games.js') }}?v=11"></script>
-<script src="{{ url_for('static', filename='js/table.js') }}?v=11"></script>
-<script src="{{ url_for('static', filename='js/room.js') }}?v=17"></script>
+<script src="{{ url_for('static', filename='js/animation.js') }}?v=2"></script>
+<script src="{{ url_for('static', filename='js/main.js') }}?v=14"></script>
+<script src="{{ url_for('static', filename='js/games.js') }}?v=14"></script>
+<script src="{{ url_for('static', filename='js/table.js') }}?v=12"></script>
+<script src="{{ url_for('static', filename='js/room.js') }}?v=18"></script>
 <script src="{{ url_for('static', filename='js/charts.js') }}?v=3"></script>
 <script src="{{ url_for('static', filename='js/research-experiments.js') }}?v=2"></script>
 <script src="{{ url_for('static', filename='js/research-games.js') }}?v=1"></script>
-<script src="{{ url_for('static', filename='js/research.js') }}?v=12"></script>
+<script src="{{ url_for('static', filename='js/research.js') }}?v=13"></script>
 </body>
 </html>

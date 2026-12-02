@@ -214,6 +214,10 @@ class TableManager:
         rows.sort(key=lambda r: r["tid"])
         return rows
 
+    def pending_table_ids(self, username: str) -> list[str]:
+        with state_lock:
+            return [table.identity["tid"] for table in self._all_tables() if username in table.bets]
+
     # ---------------- 轮询：完整状态 ----------------
     def state(self, tid: str, username: str = None, at: float = None) -> dict:
         """牌桌完整状态（前端轮询用；顺带把该玩家标记为在线）。"""

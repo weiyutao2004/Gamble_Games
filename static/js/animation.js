@@ -61,13 +61,19 @@ function slotReel(colEl, symbols, spinning = false) {
     return colEl;
 }
 
-// 轮盘圆盘：生成一个带数字的旋转圆盘（CSS .roulette-disc 负责转圈动画）
-function rouletteDisc(redNumbers) {
-    const disc = el("div", { class: "roulette-disc spinning" });
-    for (let n = 0; n <= 36; n++) {
-        const col = n === 0 ? "green" : redNumbers.includes(n) ? "red" : "dark";
-        disc.appendChild(el("span", { class: `rp-${col}`, text: n }));
-        disc.appendChild(el("span", { class: `rp-${col}`, text: n }));
-    }
-    return disc;
+const EUROPEAN_WHEEL = [0, 32, 15, 19, 4, 21, 2, 25, 17, 34, 6, 27, 13, 36, 11, 30, 8, 23,
+    10, 5, 24, 16, 33, 1, 20, 14, 31, 9, 22, 18, 29, 7, 28, 12, 35, 3, 26];
+
+function rouletteDisc(redNumbers, spinning = true, target = 0) {
+    const slice = 360 / EUROPEAN_WHEEL.length;
+    const colors = EUROPEAN_WHEEL.map((number, index) => {
+        const color = number === 0 ? "#27604b" : redNumbers.includes(number) ? "#8e3640" : "#1d2427";
+        return `${color} ${index * slice}deg ${(index + 1) * slice}deg`;
+    });
+    const rotation = 1440 - Math.max(0, EUROPEAN_WHEEL.indexOf(target)) * slice;
+    return el("div", { class: spinning ? "roulette-disc spinning" : "roulette-disc", "aria-hidden": "true",
+        style: `--wheel-colors: ${colors.join(",")}; --wheel-rotation: ${rotation}deg; --wheel-start: ${-slice / 2}deg` },
+        ...EUROPEAN_WHEEL.map((number, index) => el("span", {
+            text: number, style: `--wheel-angle: ${index * slice}deg`,
+        })));
 }

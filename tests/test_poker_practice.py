@@ -54,6 +54,27 @@ def test_practice_is_private_validates_turns_and_avoids_hiding_bot_progress(two_
     assert _view(alice, "close", turn=progressed["room"]["turn"])["room"] is None
 
 
+def test_lobby_resume_lists_only_the_players_own_active_games(app, two_clients, frozen_rooms, frozen_tables):
+    alice, bob = two_clients
+    url = "/api/active-games"
+    assert app.test_client().get(url).status_code == 401
+    assert alice.get(url).json["views"] == []
+    assert alice.post("/api/games/holdem/play", json={"bet": 100}).json["ok"]
+    assert alice.post("/api/rooms/holdem/sit", json={"buyin": 500}).json["ok"]
+    assert alice.post("/api/tables/baccarat-ez/bet", json={"pick": "player", "bet": 100}).json["ok"]
+    practice = _view(alice, "start", bots=3)["room"]
+
+    expected = {"holdem", "poker-room", "poker-practice", "table:baccarat-ez"}
+    assert set(alice.get(url).json["views"]) == expected
+    assert bob.get(url).json["views"] == []
+    assert _view(alice)["room"]["turn"] == practice["turn"]
+    assert all(seat["username"] != "bob" for seat in alice.get("/api/tables/baccarat-ez").json["table"]["seats"])
+
+    assert alice.post("/api/tables/baccarat-ez/withdraw").json["ok"]
+    assert _view(alice, "close", turn=practice["turn"])["room"] is None
+    assert set(alice.get(url).json["views"]) == {"holdem", "poker-room"}
+
+
 def test_hint_checks_permission_on_every_request_even_with_cached_results(client, admin_client, monkeypatch):
     view = _human_turn(client, _view(client, "start", bots=3))
     turn = view["room"]["turn"]

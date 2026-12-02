@@ -75,11 +75,11 @@ _GROUP_RANKS = {(4, 1): 7, (3, 2): 6, (3, 1, 1): 3, (2, 2, 1): 2}
 _BJ_WEIGHTS = [(value, 4 if value == 10 else 1) for value in range(2, 12)]
 
 
-def blackjack_actions(player_text, dealer_text, bet):
+def blackjack_actions(player_text, dealer_text, bet, *, can_double=True):
     player = _cards(player_text)
     dealer, = _hand(dealer_text, 1)
-    if not 2 <= len(player) <= 12:
-        raise ValueError("请输入 2 至 12 张玩家手牌。")
+    if not 2 <= len(player) <= 21:
+        raise ValueError("请输入 2 至 21 张玩家手牌。")
 
     def add(total, soft, value):
         total += value
@@ -142,7 +142,7 @@ def blackjack_actions(player_text, dealer_text, bet):
         values = {"natural": (bet, {0: dealer_odds[23], (bet * 3 // 2) / bet: 1 - dealer_odds[23]})}
     else:
         values = {"stand": (bet, stand(total)), "hit": (bet, hit(total, soft))}
-        if len(player) == 2:
+        if can_double and len(player) == 2:
             doubled = Counter()
             for value, weight in _BJ_WEIGHTS:
                 for net, probability in stand(add(total, soft, value)[0]).items():

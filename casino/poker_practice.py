@@ -226,6 +226,11 @@ class PracticeTables:
             if table.last_used < cutoff and not table.lock.locked():
                 del self.tables[owner]
 
+    def has_table(self, owner):
+        with self.lock:
+            self._expire()
+            return owner in self.tables
+
     def start(self, owner, username, bots, mode="practice"):
         if type(bots) is not int or not 3 <= bots <= 5:
             raise PracticeError("请选择 3 至 5 个电脑。")

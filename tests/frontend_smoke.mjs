@@ -16,6 +16,7 @@ import { fileURLToPath } from "node:url";
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const ADMIN_JS = path.join(ROOT, "static", "js", "admin.js");
+const MAIN_JS = path.join(ROOT, "static", "js", "main.js");
 
 // ---------------- 静态检查：addEventListener 引用的函数必须在本文件内定义 ----------------
 // 回归背景：main.js 曾注册 btn-injection-repay 的监听器却漏写 doInjectionRepay 函数。
@@ -23,7 +24,7 @@ const ADMIN_JS = path.join(ROOT, "static", "js", "admin.js");
 // ReferenceError 恰好发生在"菜单已加载"之后，症状是致命条误报"无法加载游戏菜单"、
 // 积分不再刷新、按钮点击无反应——这类"漏定义"只能靠静态扫描拦截。
 for (const [label, file] of [
-    ["main.js", path.join(ROOT, "static", "js", "main.js")],
+    ["main.js", MAIN_JS],
     ["admin.js", ADMIN_JS],
 ]) {
     const src = fs.readFileSync(file, "utf8");
@@ -55,6 +56,7 @@ function makeNode(tag, nodeType = 1) {
         replaceChildren(...kids) { this.children.splice(0, this.children.length, ...kids); },
         appendChild(k) { this.children.push(k); return k; },
         remove() {},
+        focus() {},
     };
     // classList（table.js/games.js 用它切换选中态 / 徽章配色）
     node.classList = {
@@ -180,7 +182,7 @@ const ok = (label) => console.log(`  ✔ ${label}`);
    table.js 依赖 main.js 的 el/Api/showToast 与 games.js 的
    playSteps/resultBanner/动画工具。admin.js 与 main.js 都定义了 el/Api，
    不能装进同一个上下文，因此这里开一个新沙盒，按 main.js / games.js 的
-   原行为补齐这些依赖（playSteps 去掉真实延时，让动画瞬间播完）。
+   加载真实的导航逻辑，并为动画处理器提供同步桩。
    ============================================================ */
 const TABLE_STATE = {
     ok: true,
@@ -212,6 +214,7 @@ const TABLE_STATE = {
     ],
 };
 const GAMES_STUB = [
+    { id: "holdem", name: "德州扑克", min_bet: 10 },
     { id: "baccarat", name: "百家乐", min_bet: 10, table_ready: true, table_note: "全桌同一牌面" },
     { id: "sicbo", name: "骰宝", min_bet: 10, table_ready: true, table_note: "全桌同一把骰子" },
     { id: "roulette", name: "轮盘", min_bet: 10, table_ready: true, table_note: "全桌同一开奖号码" },
@@ -221,8 +224,14 @@ const tDoc = makeDocument();
 let tFetchImpl = async () => ({ status: 404, json: async () => ({ ok: false, error: "not found" }) });
 const tSandbox = {
     document: tDoc,
-    window: { addEventListener: () => {} },
-    location: { href: "" },
+    window: { addEventListener() {}, scrollTo() {} },
+    location: { href: "http://localhost/" },
+    history: { pushState(_state, _title, url) { tSandbox.location.href = url.href; } },
+    bootstrap: {
+        Modal: { getInstance: () => null },
+        Toast: class { show() {} },
+    },
+    URL,
     console: { log: () => {} },
     setTimeout: () => 0,            // sleep/Toast 不真等（动画瞬间播完）
     clearTimeout: () => {},
@@ -234,21 +243,8 @@ const tSandbox = {
 tSandbox.globalThis = tSandbox;
 const tCtx = vm.createContext(tSandbox);
 vm.runInContext(LOCALE_JS, tCtx, { filename: "static/js/locale.js" });
+vm.runInContext(fs.readFileSync(MAIN_JS, "utf8"), tCtx, { filename: MAIN_JS });
 vm.runInContext(`
-    function el(tag, attrs = {}, ...children) {
-        const node = document.createElement(tag);
-        for (const [k, v] of Object.entries(attrs)) {
-            if (k === "class") node.className = v;
-            else if (k === "text") node.textContent = v;
-            else if (k.startsWith("on")) node.addEventListener(k.slice(2).toLowerCase(), v);
-            else node.setAttribute(k, v);
-        }
-        for (const c of children) {
-            if (c == null) continue;
-            node.append(c.nodeType ? c : document.createTextNode(c));
-        }
-        return node;
-    }
     function sleep() { return Promise.resolve(); }
     // games.js 的 playSteps（去掉延时）：逐个步骤调用 stepHandler
     async function playSteps(ctl, steps) {
@@ -263,25 +259,18 @@ vm.runInContext(`
     function diceInto(slotEl, symbol) { slotEl.textContent = symbol; slotEl.classList.remove("die-placeholder"); return slotEl; }
     function rouletteDisc() { return el("div", { class: "roulette-disc" }); }
     function resultBanner(data) { return el("div", { class: "result-banner " + (data.net > 0 ? "win" : "lose"), text: data.message }); }
-    function showToast(text, type = "success") { document.getElementById("toast-area").append(el("div", { class: "toast " + type, text })); }
-    async function refreshStats() { await Api.get("/api/stats"); return {}; }
-    const Api = {
-        async get(url) { const r = await fetch(url); return r.json(); },
-        async post(url, body) {
-            const r = await fetch(url, { method: "POST",
-                headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}) });
-            return r.json();
-        },
-    };
-    let currentGid = null;
-    let GAMES = ${JSON.stringify(GAMES_STUB)};
+    GAMES = ${JSON.stringify(GAMES_STUB)};
+    buildLobby();
+    refreshStats = async () => { await Api.get("/api/stats"); return {}; };
 `, tCtx);
 
 // ---------------- 2a) 开牌动画：同一局只播一次 ----------------
 const TABLE_JS = fs.readFileSync(path.join(ROOT, "static", "js", "table.js"), "utf8");
 vm.runInContext(TABLE_JS, tCtx, { filename: "static/js/table.js" });
+const ROOM_JS = fs.readFileSync(path.join(ROOT, "static", "js", "room.js"), "utf8");
+vm.runInContext(ROOM_JS, tCtx, { filename: "static/js/room.js" });
 const tApi = vm.runInContext(
-    "({ el, tableRenderers, switchTable, stopTablePolling, leaveTable, buildTablePanel, " +
+    "({ el, navigateView, tableRenderers, switchTable, stopTablePolling, leaveTable, buildTablePanel, " +
     "placeTableBet, withdrawTableBet, applyTableState, renderSeats, maybeAnimateRound, " +
     "playRoundSteps, pollTable, setTableCtl: (c) => { tableCtl = c; }, " +
     "getTableCtl: () => tableCtl, getAnimated: () => tableAnimatedRound })", tCtx);
@@ -296,7 +285,7 @@ for (const gid of ["baccarat", "sicbo", "roulette"]) {
 }
 ok("table.js 顶层函数与 百家乐/骰宝/轮盘 渲染器全部就位");
 
-const tCtl = tApi.buildTablePanel(GAMES_STUB[0]);
+const tCtl = tApi.buildTablePanel(GAMES_STUB.find((game) => game.id === "baccarat"));
 tApi.tableRenderers.baccarat.init(tCtl);
 tApi.setTableCtl(tCtl);                     // 模拟"这块面板就是当前牌桌"（下注按钮通过 tableCtl 找面板）
 const dealSteps = [
@@ -329,8 +318,8 @@ assert.equal(tCtl.bankerZone.children.length, 2, "庄家牌面应完整显示");
 assert.match(tCtl.seatsArea.text, /alice（我）/);
 assert.match(tCtl.seatsArea.text, /庄 0\.95:1 · 100/);
 assert.match(tCtl.seatsArea.text, /观战中/, "没下注的玩家应显示为观战");
-assert.match(tCtl.resultArea.text, /本局各家输赢/);
-assert.match(tCtl.resultArea.text, /押 庄 0\.95:1 100 → 返还 195/);
+assert.match(tCtl.allResultsArea.text, /本局各家输赢/);
+assert.match(tCtl.allResultsArea.text, /押 庄 0\.95:1 100 → 返还 195/);
 assert.match(tCtl.historyArea.text, /第 2 局：闲胜/, "应显示最近几局历史");
 assert.equal(tCtl.btnBet.disabled, true, "结算阶段下注按钮应置灰");
 assert.equal(tCtl.badgeRound.textContent, "第 3 局");
@@ -399,8 +388,8 @@ tFetchImpl = async (url) => {
     if (url === "/api/tables/baccarat") return { status: 200, json: async () => TABLE_STATE };
     return { status: 200, json: async () => ({ ok: true }) };
 };
-await tApi.switchTable("baccarat");
-await tApi.pollTable();                       // 等首次轮询返回（switchTable 里的定时器是桩）
+tApi.navigateView("table:baccarat", { updateURL: false, focus: false });
+await new Promise((resolve) => setImmediate(resolve));  // 等首次轮询返回
 const fresh = tApi.getTableCtl();
 assert.ok(fresh && fresh.gid === "baccarat", "switchTable 应建立新的牌桌控制器");
 assert.match(fresh.pickBox.text, /和 8:1/, "新面板应渲染后端下发的押注项");
@@ -408,7 +397,7 @@ assert.equal(fresh.pickBox.children.length, 3, "押注项应与 table_picks 一�
 await tApi.leaveTable();
 assert.equal(tApi.getTableCtl(), null, "离开牌桌应停止轮询并清空控制器");
 assert.equal(tDoc.getElementById("game-container").children.length, 0, "离开牌桌应清空主内容区");
-assert.equal(tDoc.getElementById("welcome").style.display, "", "离开牌桌应恢复欢迎页");
+assert.equal(tDoc.getElementById("lobby").hidden, false, "离开牌桌应恢复大厅");
 assert.match(tDoc.getElementById("toast-area").text, /已离开牌桌/);
 ok("switchTable / leaveTable 建面板、渲染押注项与离席恢复");
 
@@ -418,8 +407,6 @@ ok("switchTable / leaveTable 建面板、渲染押注项与离席恢复");
 // room.js 与 table.js 依赖同一批全局工具（el/Api/showToast/dealCardInto），
 // 复用上面的 tCtx 沙盒，用桩数据走一遍「未入座 -> 行动面板 -> 离开」。
 // ============================================================
-const ROOM_JS = fs.readFileSync(path.join(ROOT, "static", "js", "room.js"), "utf8");
-vm.runInContext(ROOM_JS, tCtx, { filename: "static/js/room.js" });
 tApi.applyTableState(fresh, bettingState);
 assert.match(fresh.mineBox.textContent, /我的注|本轮未下注/, "加载德州扑克房间后公共桌仍可更新自己的押注");
 const rApi = vm.runInContext(
@@ -460,7 +447,7 @@ let roomFetchImpl = async () => ({ status: 200, json: async () => ROOM_STATE_STU
 tSandbox.fetch = (...args) => roomFetchImpl(...args);
 
 // 打开房间 -> 轮询落地状态（未入座视角走一遍买入表单渲染）
-rApi.openPokerRoom();
+tApi.navigateView("poker-room", { updateURL: false, focus: false });
 await new Promise((resolve) => setImmediate(resolve));
 const rCtl = rApi.getRoomCtl();
 assert.ok(rCtl, "openPokerRoom 应建立房间控制器");

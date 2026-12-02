@@ -16,18 +16,8 @@ let roomPollTimer = null;
 let roomTickTimer = null;
 
 function openPokerRoom(practice = false) {
-    stopRoomPolling();
-    currentGid = practice ? "poker-practice" : "poker-room";
-    document.querySelectorAll(".menu-item").forEach((n) => {
-        n.classList.toggle("active", n.dataset.gid === currentGid);
-    });
-    document.getElementById("game-container").innerHTML = "";
-    document.getElementById("welcome").style.display = "none";
     roomCtl = buildRoomPanel(practice);
     startRoomPolling();
-    if (window.matchMedia?.("(max-width: 767px)")?.matches) {
-        document.getElementById("game-container").scrollIntoView({ block: "start" });
-    }
 }
 
 function stopRoomPolling() {
@@ -55,12 +45,7 @@ async function leavePokerRoom() {
         if (!st || roomCtl !== ctl) return;
         ctl.showToast(st.room.me.leaving ? tr("已申请离座，本手结束后兑现筹码") : tr("已离座"), "info");
     }
-    stopRoomPolling();
-    currentGid = null;
-    document.querySelectorAll(".menu-item").forEach((n) => n.classList.remove("active"));
-    document.getElementById("game-container").innerHTML = "";
-    document.getElementById("welcome").style.display = "";
-    if (typeof refreshStats === "function") refreshStats();
+    navigateView(null);
 }
 
 function buildRoomFelt() {
@@ -86,7 +71,8 @@ function buildRoomFelt() {
     const potBox = el("strong", { class: "poker-pot-value", text: "0" });
     const feltCenter = el("div", { class: "poker-center" },
         phaseName, el("div", { class: "poker-turn-row" }, turnLabel, phaseCount), clock,
-        callAmount, latestMove, winnerBoard, boardZone, el("div", { class: "poker-pot" }, el("span", { text: tr("底池") }), potBox));
+        el("div", { class: "poker-moves" }, callAmount, latestMove),
+        winnerBoard, boardZone, el("div", { class: "poker-pot" }, el("span", { text: tr("底池") }), potBox));
     const payoutLayer = el("div", { class: "poker-payout-layer", "aria-hidden": "true" });
     const seatsArea = el("div", { class: "poker-table", "data-seats": "1", role: "group", "aria-label": tr("牌桌") },
         ...seatSlots, feltCenter, payoutLayer);
@@ -99,7 +85,7 @@ function buildRoomPanel(practice = false) {
     const container = document.getElementById("game-container");
     const ctl = { rid: "holdem", Api, showToast, revision: 0, practice };
     const metaLine = el("p", { class: "poker-room-meta", text: tr("正在连接牌桌…") });
-    const btnLeave = el("button", { class: "btn btn-sm btn-outline-light", text: tr("离开房间"), onClick: leavePokerRoom });
+    const btnLeave = el("button", { class: "dropdown-item", type: "button", text: tr("离开牌桌"), onClick: leavePokerRoom });
     btnLeave.disabled = true;
 
     const felt = buildRoomFelt();
@@ -124,15 +110,15 @@ function buildRoomPanel(practice = false) {
     }));
     const raiseSizes = el("div", { class: "poker-raise-presets", hidden: "", role: "group",
         "aria-label": tr("快捷加注") }, ...raisePresets);
+    const raiseControls = el("div", { class: "poker-raise" }, raiseSizes,
+        el("div", { class: "poker-raise-fields" }, raiseLabel, amount), raiseHint);
     const actionBar = el("div", { class: "poker-controls" },
         el("div", { class: "poker-hand" },
             el("div", { class: "poker-hand-label", text: tr("我的底牌") }), mineZone, mineInfo),
         el("div", { class: "poker-action-panel" },
             actionHint,
-            el("div", { class: "poker-quick-actions" }, btnFold, btnCheck, btnCall, btnAllin),
-            el("div", { class: "poker-raise" },
-                raiseLabel,
-                el("div", { class: "poker-raise-fields" }, amount, btnRaise), raiseSizes, raiseHint)));
+            el("div", { class: "poker-quick-actions" }, btnFold, btnCheck, btnCall, btnRaise, btnAllin),
+            raiseControls));
 
     const buyinInput = el("input", { id: "poker-buyin", class: "form-control", type: "number", step: 1 });
     const btnSit = roomButton(tr("买入入座"), "poker-primary", () => roomSit(buyinInput.value));
@@ -148,20 +134,19 @@ function buildRoomPanel(practice = false) {
     const historyArea = el("div", { class: "poker-record-lines" });
     const records = el("div", { class: "poker-records" },
         el("details", {}, el("summary", { text: tr("行动记录") }), logArea),
-        el("details", {}, el("summary", { text: tr("最近手牌") }), historyArea));
+        el("details", { open: "" }, el("summary", { text: tr("最近手牌") }), historyArea));
+    const roomDetails = gameDialog("poker-records-title", tr("牌桌记录"), records, resultArea);
+    const recordsButton = roomButton(tr("牌桌记录"), "dropdown-item", () => openGameDialog(roomDetails));
+    addGameTool(recordsButton);
+    addGameTool(btnLeave);
     const panel = el("section", { class: "game-panel poker-room" },
-        el("header", { class: "poker-room-header" },
-            el("div", {}, el("h3", { class: "game-title", text: tr(practice ? "德州扑克 · 人机练习桌" : "德州扑克 · 多人对战") }), metaLine),
-            el("div", { class: "poker-room-nav" },
-                el("button", { class: "btn btn-sm btn-outline-light", text: tr(practice ? "多人对战" : "单人对庄"),
-                    onClick: () => practice ? openPokerRoom() : switchGame("holdem") }), btnLeave)),
-        seatsArea, buyinBox, actionBar, resultArea, records);
-
+        el("header", { class: "poker-room-header" }, metaLine),
+        seatsArea, buyinBox, actionBar, roomDetails);
     container.append(panel);
     Object.assign(ctl, felt, {
-        metaLine, btnLeave, mineZone, mineInfo, actionHint, raisePresets, raiseSizes,
+        metaLine, btnLeave, mineZone, mineInfo, actionHint, raisePresets, raiseSizes, raiseControls,
         buyinBox, buyinInput, buyinNote, btnSit, actionBar, btnFold, btnCheck,
-        btnCall, btnRaise, btnAllin, amount, raiseLabel, raiseHint, resultArea, logArea, historyArea, seatsArea, records,
+        btnCall, btnRaise, btnAllin, amount, raiseLabel, raiseHint, resultArea, logArea, historyArea, seatsArea, roomDetails, recordsButton,
     });
     if (practice) buildPracticeControls(ctl, panel);
     return ctl;
@@ -210,19 +195,36 @@ function buildPracticeControls(ctl, panel) {
     ctl.practiceBuyin = el("p", { class: "small mt-2 mb-0", hidden: "" });
     ctl.practiceSetup.append(ctl.practiceBuyin);
     ctl.hintPanel = el("section", { class: "poker-practice-hint", "aria-live": "polite" });
+    ctl.hintDialog = gameDialog("poker-hint-title", tr("当前胜率"), ctl.hintPanel);
+    ctl.hintButton = roomButton(tr("当前胜率"), "dropdown-item", () => {
+        openGameDialog(ctl.hintDialog);
+        updatePracticeHint(ctl);
+    });
+    addGameTool(ctl.hintButton);
     ctl.btnLeave.textContent = tr("结束练习");
     panel.insertBefore(ctl.practiceSetup, ctl.seatsArea);
-    panel.insertBefore(ctl.hintPanel, ctl.resultArea);
-    ctl.practiceNextBar = el("div", {}, ctl.practiceNext, ctl.practiceNote);
-    panel.insertBefore(ctl.practiceNextBar, ctl.records);
-    panel.insertBefore(ctl.standings, ctl.records);
+    ctl.practiceNextBar = el("div", { class: "poker-next-bar" }, ctl.practiceNote, ctl.practiceNext);
+    panel.insertBefore(ctl.practiceNextBar, ctl.roomDetails);
+    ctl.roomDetails.append(ctl.standings);
+    panel.append(ctl.hintDialog);
     applyPokerState(ctl, { room: null });
 }
 
 function clearPracticeHint(ctl) {
+    if (ctl.hintTurn !== null || !ctl.hintPanel.hasChildNodes()) {
+        ctl.hintPanel.textContent = tr("轮到你行动时可查看当前胜率。");
+    }
     ctl.hintTurn = null;
-    ctl.hintPanel.hidden = true;
-    ctl.hintPanel.replaceChildren();
+}
+
+function updatePracticeHint(ctl) {
+    const room = ctl.meta;
+    ctl.hintButton.hidden = !ctl.hintAccess || !room;
+    if (ctl.hintButton.hidden && ctl.hintDialog.open) ctl.hintDialog.close();
+    if (!room?.me.can_act || !ctl.hintAccess) clearPracticeHint(ctl);
+    else if (ctl.hintDialog.open && ctl.hintTurn !== room.turn && !ctl.busy && !ctl.polling) {
+        loadPracticeHint(ctl, room.turn);
+    }
 }
 
 function applyPokerState(ctl, st) {
@@ -247,7 +249,8 @@ function applyPokerState(ctl, st) {
         room?.mode === "ranked" ? "离开排名赛" : "结束练习");
     ctl.seatsArea.hidden = !room;
     ctl.resultArea.hidden = !room;
-    ctl.records.hidden = !room;
+    ctl.recordsButton.hidden = !room;
+    if (!room && ctl.roomDetails.open) ctl.roomDetails.close();
     ctl.practiceNext.hidden = !room?.can_start_next;
     ctl.practiceNote.hidden = !room?.busted && !room?.ranked?.finished;
     ctl.practiceNextBar.hidden = ctl.practiceNext.hidden && ctl.practiceNote.hidden;
@@ -277,13 +280,13 @@ function applyPokerState(ctl, st) {
         ctl.actionBar.style.display = "none";
         ctl.metaLine.textContent = tr("独立练习筹码");
     }
-    if (!room?.me.can_act || !ctl.hintAccess) clearPracticeHint(ctl);
-    else if (ctl.hintTurn !== room.turn) loadPracticeHint(ctl, room.turn);
+    updatePracticeHint(ctl);
 }
 
 async function loadPracticeHint(ctl, turn) {
+    if (ctl.hintLoading) return;
+    ctl.hintLoading = true;
     ctl.hintTurn = turn;
-    ctl.hintPanel.hidden = false;
     ctl.hintPanel.textContent = tr("正在估算摊牌权益…");
     const stillCurrent = () => roomCtl === ctl && ctl.hintAccess && !ctl.busy &&
         ctl.hintTurn === turn && ctl.meta?.turn === turn;
@@ -295,15 +298,20 @@ async function loadPracticeHint(ctl, turn) {
             return;
         }
         if (result.code === 403) {
-            clearPracticeHint(ctl);
             ctl.hintAccess = false;
+            updatePracticeHint(ctl);
             return;
         }
     } catch (error) {
         if (!stillCurrent()) return;
+    } finally {
+        ctl.hintLoading = false;
     }
     ctl.hintPanel.replaceChildren(roomButton(tr("重试概率估算"), "btn-outline-light",
-        () => loadPracticeHint(ctl, turn)));
+        () => {
+            ctl.hintTurn = null;
+            updatePracticeHint(ctl);
+        }));
 }
 
 function renderPracticeHint(panel, hint, title = tr("当前回合 · 概率提示")) {
@@ -327,7 +335,7 @@ function renderPracticeHint(panel, hint, title = tr("当前回合 · 概率提�
 
 async function pollRoom() {
     const ctl = roomCtl;
-    if (!ctl || ctl.busy || ctl.polling) return;
+    if (!ctl || ctl.busy || ctl.polling || ctl.hintLoading) return;
     ctl.polling = true;
     const revision = ctl.revision;
     try {
@@ -346,6 +354,7 @@ async function pollRoom() {
         // 网络抖动时保留牌面，下一次轮询重试。
     } finally {
         ctl.polling = false;
+        if (roomCtl === ctl && ctl.practice && ctl.hintDialog.open) updatePracticeHint(ctl);
     }
 }
 
@@ -588,9 +597,11 @@ function renderActions(ctl, r) {
 
     const can = Boolean(m.is_actor && m.can_act && !ctl.busy && !ctl.expired);
     const canRaise = can && m.can_raise;
+    ctl.raiseControls.hidden = !canRaise;
     const openingBet = can && !m.to_call && !m.street_bet;
+    ctl.actionHint.hidden = can;
     ctl.actionHint.textContent = ctl.busy ? tr("正在提交…") : ctl.expired ? tr("等待牌桌更新…") :
-        can ? tr("请选择操作") : m.leaving ? tr("本手结束后离座") : m.folded ? tr("你已弃牌") :
+        m.leaving ? tr("本手结束后离座") : m.folded ? tr("你已弃牌") :
         m.all_in ? tr("你已全下") : !m.in_hand ? tr("等待下一手") : tr("等待其他玩家行动");
     ctl.btnFold.disabled = !can;
     ctl.btnCheck.hidden = Boolean(m.can_call);

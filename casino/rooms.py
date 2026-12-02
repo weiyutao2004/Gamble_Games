@@ -984,6 +984,11 @@ class RoomManager:
         return rows
 
     # ---------------- 玩家动作（对外接口，内部加锁） ----------------
+    def has_seat(self, rid: str, username: str) -> bool:
+        room = self.get(rid)
+        with state_lock:
+            return room is not None and room.player_seat(username) is not None
+
     def state(self, rid: str, username=None) -> dict:
         room = self.require(rid)
         with state_lock:

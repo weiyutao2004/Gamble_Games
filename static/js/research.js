@@ -5,18 +5,7 @@
 console.log("[casino] research.js loaded");
 
 function openResearch() {
-    if (typeof stopTablePolling === "function") stopTablePolling();
-    if (typeof stopRoomPolling === "function") stopRoomPolling();
-    currentGid = "research";
-    // 高亮菜单项、隐藏欢迎页、渲染研究面板
-    document.querySelectorAll(".menu-item").forEach((n) => {
-        n.classList.toggle("active", n.dataset.gid === "research");
-    });
-    const welcome = document.getElementById("welcome");
-    if (welcome) welcome.style.display = "none";
-    const container = document.getElementById("game-container");
-    container.innerHTML = "";
-    container.append(buildResearchPanel());
+    document.getElementById("game-container").append(buildResearchPanel());
 }
 
 function buildResearchPanel() {
@@ -53,8 +42,7 @@ function buildResearchPanel() {
 
     function showHome() {
         panel.replaceChildren(
-            el("h1", { class: "game-title", text: tr("📊 概率与胜率研究") }),
-            el("p", { class: "game-desc text-secondary", text: tr("选择一个玩法，查看赔率、比较决策或模拟资金风险。") }),
+            el("p", { class: "text-secondary", text: tr("选择一个玩法，查看赔率、比较决策或模拟资金风险。") }),
             el("div", { class: "research-grid" }, ...pages.map(([id, title, summary]) =>
                 el("button", { class: "research-card", type: "button", "data-research-game": id,
                     onClick: () => showGame(id) },
@@ -64,7 +52,7 @@ function buildResearchPanel() {
 
     function showGame(id) {
         const [, title, , sections] = pages.find(([key]) => key === id);
-        const heading = el("h1", { class: "game-title", tabindex: "-1", text: tr(title) });
+        const heading = el("h2", { class: "game-title", tabindex: "-1", text: tr(title) });
         const navigation = el("nav", { class: "research-section-nav mb-3", "aria-label": tr("研究工具") });
         const content = el("div");
         const built = new Map();

@@ -4,7 +4,7 @@
    职责：
    1. HTTP 封装（Api.get / Api.post；401 自动跳登录页）
    2. 登录态探测（/api/auth/me），未登录跳 /login
-   3. 从 /api/games 动态生成侧边菜单（新增游戏自动出现）
+   3. 从 /api/games 动态生成大厅与游戏模式
    4. 顶栏用户名/积分/总局数/胜率/净收益实时刷新
    5. 排行榜弹窗（/api/leaderboard）
    6. 调用 games.js 中按 game_id 注册的渲染函数搭建面板
@@ -17,9 +17,9 @@ const Api = {
         if (r.status === 401) { location.href = "/login"; throw new Error(tr("登录已过期")); }
         const data = await r.json();
         if (r.status === 403 && url.startsWith("/api/research/")) {
-            document.querySelector('#game-menu [data-gid="research"]')?.remove();
+            researchAccess = false;
+            document.getElementById("btn-research").hidden = true;
             if (currentGid === "research") {
-                currentGid = null;
                 document.getElementById("game-container").replaceChildren(
                     el("div", { class: "alert alert-warning", role: "alert", text: data.error }));
             }
@@ -39,7 +39,10 @@ const Api = {
 
 // ---------- 全局状态 ----------
 let GAMES = [];            // 游戏菜单元信息
-let currentGid = null;     // 当前选中的游戏
+let currentGid = null;
+let researchAccess = false;
+let resumeRequest = 0;
+const gameViews = new Map();
 
 // ---------- 工具：轻量 DOM 构建 ----------
 function el(tag, attrs = {}, ...children) {
@@ -74,12 +77,12 @@ async function init() {
         if (me.is_admin) {
             const btnAdmin = document.getElementById("btn-admin");
             if (btnAdmin) {
-                btnAdmin.style.display = "inline-block";
+                btnAdmin.hidden = false;
                 btnAdmin.addEventListener("click", () => { location.href = "/admin"; });
             }
             // 自助重置仅对管理员及以上开放：普通玩家不能自行重置（重置会凭空补足积分）
             const btnResetTop = document.getElementById("btn-reset");
-            if (btnResetTop) btnResetTop.style.display = "inline-block";
+            if (btnResetTop) btnResetTop.hidden = false;
         }
 
         // 赌场账户（庄家）提示：后端会拒绝其一切游戏/借贷请求。不提示的话，
@@ -94,14 +97,10 @@ async function init() {
         if (!gamesData.ok) throw new Error(tr("接口返回异常: /api/games"));
         GAMES = gamesData.games || [];
 
-        buildMenu(me.research_access);
-        const selectedView = new URLSearchParams(location.search).get("view");
-        if (selectedView === "research" && !me.research_access) {
-            showToast(tr("没有概率研究访问权限"), "error");
-        } else if (selectedView) {
-            [...document.querySelectorAll("#game-menu [data-gid]")]
-                .find((item) => item.dataset.gid === selectedView)?.click();
-        }
+        researchAccess = me.research_access === true;
+        buildLobby();
+        setupGameNavigation();
+        navigateView(viewFromURL(), { updateURL: false, focus: false });
         await refreshStats();
 
         document.getElementById("btn-logout").addEventListener("click", async () => {
@@ -114,7 +113,6 @@ async function init() {
             await Api.post("/api/reset");
             await refreshStats();
             showToast(tr("已重置"), "info");
-            if (currentGid) switchGame(currentGid);   // 重建面板（含黑杰克待结算态）
         });
         // 排行榜
         document.getElementById("btn-leaderboard").addEventListener("click", openLeaderboard);
@@ -132,99 +130,261 @@ async function init() {
     }
 }
 
-function buildMenu(researchAccess) {
-    const menu = document.getElementById("game-menu");
-    const sidebar = document.getElementById("game-sidebar");
-    menu.addEventListener("click", (event) => {
-        if (event.target.closest("[data-gid]") && sidebar.classList.contains("show")) {
-            bootstrap.Collapse.getOrCreateInstance(sidebar, { toggle: false }).hide();
-        }
-    });
-    document.getElementById("language-switch").addEventListener("click", (event) => {
-        const active = menu.querySelector(".menu-item.active");
-        if (active) {
-            const link = new URL(event.currentTarget.href);
-            link.searchParams.set("view", active.dataset.gid);
-            event.currentTarget.href = link.href;
-        }
-    });
-    for (const g of GAMES) {
-        menu.append(
-            el("button", { class: "menu-item", type: "button", "data-gid": g.id, text: `${emojiof(g.id)} ${g.name}`, onClick: () => switchGame(g.id) })
-        );
+const LOBBY_GAME_ORDER = ["holdem", "baccarat", "roulette", "sicbo", "blackjack", "poker", "videopoker", "slots"];
+const GAME_SUITS = {
+    holdem: "♠", baccarat: "♥", roulette: "◉", sicbo: "⚄",
+    blackjack: "♣", poker: "♠", videopoker: "♦", slots: "7",
+};
+
+function buildLobby() {
+    const cards = document.getElementById("game-menu");
+    const orderedGames = [...GAMES].sort((a, b) => LOBBY_GAME_ORDER.indexOf(a.id) - LOBBY_GAME_ORDER.indexOf(b.id));
+    for (const game of orderedGames) {
+        const modes = getGameModes(game);
+        for (const mode of modes) gameViews.set(mode.id, { ...mode, game });
+        if (game.variants?.length) gameViews.set(game.id, gameViews.get(modes[0].id));
+
+        const action = modes.length > 1 ? tr("选择模式") : tr("开始游戏");
+        cards.append(el("button", { type: "button", class: "lobby-card", "data-game": game.id,
+            onClick: () => modes.length > 1 ? openModes(game) : navigateView(modes[0].id) },
+            el("span", { class: "lobby-card-art", "aria-hidden": "true" },
+                el("span", { class: "lobby-card-suit", text: GAME_SUITS[game.id] || "♠" })),
+            el("span", { class: "lobby-card-info" },
+                el("strong", { text: game.name }),
+                el("span", { class: "lobby-card-action", text: action }),
+                el("span", { class: "lobby-card-arrow", "aria-hidden": "true", text: "→" }))));
     }
-    // 多人牌桌入口（只列出后端标记为可同桌的游戏：一局多人共享同一牌面）
-    const tableGames = GAMES.filter((g) => g.table_ready);
-    if (tableGames.length && typeof switchTable === "function") {
-        menu.append(el("p", { class: "text-secondary small mb-1 mt-2 px-2", text: tr("👥 多人牌桌（同桌下注）") }));
-        for (const g of tableGames) {
-            for (const table of g.variants || [{ table_id: g.id }]) {
-                const label = table.name ? `👥 ${g.name} · ${table.name}` : tr`👥 ${g.name} · 公共桌`;
-                menu.append(el("button", { class: "menu-item", type: "button",
-                    "data-gid": "table:" + table.table_id, text: label,
-                    onClick: () => switchTable(table.table_id) }));
-            }
+    gameViews.set("research", { id: "research", title: tr("概率研究"), kind: "research" });
+    document.getElementById("btn-research").hidden = !researchAccess;
+}
+
+function getGameModes(game) {
+    const solo = tr("单人游玩");
+    const publicTable = tr("公共牌桌");
+    if (game.id === "holdem") {
+        return [
+            { id: game.id, name: tr("单人对庄"), title: tr("德州扑克 · 单人对庄"), kind: "solo" },
+            { id: "poker-room", name: tr("多人对战"), title: tr("德州扑克 · 多人对战"), kind: "room" },
+            { id: "poker-practice", name: tr("人机练习桌"), title: tr("德州扑克 · 人机练习桌"), kind: "room" },
+        ];
+    }
+    if (game.variants?.length) {
+        return game.variants.flatMap((variant) => [
+            { id: `${game.id}:${variant.id}`, name: solo, title: `${game.name} · ${variant.name}`, kind: "solo", variant },
+            { id: `table:${variant.table_id}`, name: publicTable, title: `${game.name} · ${variant.name} · ${publicTable}`, kind: "table", variant },
+        ]);
+    }
+    const modes = [{ id: game.id, name: solo, title: game.table_ready ? `${game.name} · ${solo}` : game.name, kind: "solo" }];
+    if (game.table_ready) modes.push({ id: `table:${game.id}`, name: publicTable, title: `${game.name} · ${publicTable}`, kind: "table" });
+    return modes;
+}
+
+function openModes(game) {
+    const dialog = document.getElementById("mode-dialog");
+    document.getElementById("mode-title").textContent = game.name;
+    const list = document.getElementById("mode-list");
+    list.replaceChildren();
+    const modes = getGameModes(game);
+    const groups = game.variants?.length ? game.variants : [null];
+    for (const variant of groups) {
+        const group = el("div", { class: "mode-group" });
+        if (variant) group.append(el("h3", { text: variant.name }));
+        for (const mode of modes.filter((item) => (item.variant ?? null) === variant)) {
+            const isCurrent = currentGid === mode.id;
+            group.append(el("button", { type: "button", class: "mode-option", "data-gid": mode.id,
+                "aria-current": isCurrent ? "page" : "false", onClick: () => {
+                    dialog.close();
+                    navigateView(mode.id);
+                } },
+                el("span", { text: mode.name }),
+                el("span", { "aria-hidden": "true", text: isCurrent ? "✓" : "→" })));
         }
+        list.append(group);
     }
-    // 德州扑克多人对战房间入口（玩家互相对赌：底池 / 行动顺序 / 边池 / 摊牌）
-    if (typeof openPokerRoom === "function") {
-        menu.append(el("p", { class: "text-secondary small mb-1 mt-2 px-2", text: tr("♠ 德州扑克牌桌") }));
-        menu.append(
-            el("button", { class: "menu-item", type: "button", "data-gid": "poker-room", text: tr("♠ 德州扑克 · 多人对战"), onClick: () => openPokerRoom() }),
-            el("button", { class: "menu-item", type: "button", "data-gid": "poker-practice",
-                text: tr("♠ 德州扑克 · 人机练习桌"), onClick: () => openPokerRoom(true) })
-        );
-    }
-    // 研究入口（非游戏，独立面板）
-    if (researchAccess) {
-        menu.append(el("button", { class: "menu-item", type: "button", "data-gid": "research",
-            text: tr("📊 概率研究"), onClick: () => openResearch() }));
+    if (!dialog.open) {
+        if (currentGid) openGameDialog(dialog);
+        else dialog.showModal();
     }
 }
 
-function emojiof(gid) {
-    return { baccarat: "🂡", sicbo: "🎲", blackjack: "🂠", roulette: "🎡", poker: "🃏", slots: "🎰", videopoker: "🎴", holdem: "♠" }[gid] || "🎮";
+function viewFromURL() {
+    return new URLSearchParams(location.search).get("view");
 }
 
-// ---------- 游戏切换 ----------
-function switchGame(gid, variantId) {
-    if (typeof stopTablePolling === "function") stopTablePolling();   // 离开牌桌时停止轮询
-    if (typeof stopRoomPolling === "function") stopRoomPolling();     // 离开德州房间时停止轮询
-    currentGid = gid;
-    // 高亮菜单
-    document.querySelectorAll(".menu-item").forEach((n) => {
-        n.classList.toggle("active", n.dataset.gid === gid);
-    });
-    const game = GAMES.find((g) => g.id === gid);
-    document.getElementById("welcome").style.display = "none";
+function setupGameNavigation() {
+    const fullscreenButton = document.getElementById("btn-fullscreen");
+    fullscreenButton.hidden = !document.fullscreenEnabled || !document.documentElement.requestFullscreen;
+    syncFullscreen();
+    document.addEventListener("fullscreenchange", syncFullscreen);
+    fullscreenButton.addEventListener("click", toggleFullscreen);
+    window.addEventListener("popstate", () => navigateView(viewFromURL(), { updateURL: false }));
+
+    document.getElementById("btn-back-lobby").addEventListener("click", () => navigateView(null));
+    document.getElementById("btn-research").addEventListener("click", () => navigateView("research"));
+    document.getElementById("btn-close-modes").addEventListener("click", () => document.getElementById("mode-dialog").close());
+    document.getElementById("btn-game-modes").addEventListener("click", () => openModes(gameViews.get(currentGid).game));
+    document.getElementById("btn-game-rules").addEventListener("click", () => openViewRules(gameViews.get(currentGid)));
+}
+
+function navigateView(id, { updateURL = true, focus = true } = {}) {
+    const view = gameViews.get(id);
+    if (id === "research" && !researchAccess) {
+        showToast(tr("没有概率研究访问权限"), "error");
+        id = null;
+    }
+    const next = id && view ? view.id : null;
+    const lobby = document.getElementById("lobby");
+    const shell = document.getElementById("game-shell");
     const container = document.getElementById("game-container");
-    container.innerHTML = "";
+    if (next === currentGid && lobby.hidden === Boolean(next)) return;
 
-    if (!game) return;
-    const renderer = gameRenderers[gid];
-    if (!renderer) {
-        container.append(el("div", { class: "game-panel text-danger", text: tr`缺少前端渲染器：${gid}（请在 static/js/games.js 注册）` }));
+    stopTablePolling();
+    stopRoomPolling();
+    const modes = document.getElementById("mode-dialog");
+    if (modes.open) modes.close();
+    for (const dialog of container.querySelectorAll("dialog[open]")) dialog.close();
+    closeGameMenus();
+    container.replaceChildren();
+    document.getElementById("game-tools").replaceChildren();
+    currentGid = next;
+    lobby.hidden = Boolean(next);
+    shell.hidden = !next;
+
+    const url = new URL(location.href);
+    if (next) url.searchParams.set("view", next);
+    else url.searchParams.delete("view");
+    if (updateURL && url.href !== location.href) history.pushState(null, "", url);
+    for (const link of document.querySelectorAll(".language-switch")) {
+        const languageURL = new URL(url);
+        languageURL.searchParams.set("lang", link.lang);
+        link.href = languageURL;
+    }
+
+    if (!next) {
+        if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+        if (focus) {
+            document.getElementById("lobby-title").focus({ preventScroll: true });
+            window.scrollTo(0, 0);
+            refreshStats().catch(() => {});
+        }
         return;
     }
 
-    const ctl = {
-        game,
-        variantId,
-        container,
-        Api,
-        refreshStats,
-        showToast,
-        el,
-    };
-    renderer(ctl);   // 每个游戏的面板构建函数
+    const title = document.getElementById("game-view-title");
+    const [name, ...modeNames] = view.title.split(" · ");
+    title.replaceChildren(name);
+    if (modeNames.length) title.append(el("span", { class: "game-view-mode", text: modeNames.join(" · ") }));
+    shell.dataset.kind = view.kind;
+    shell.dataset.game = view.game?.id || "research";
+    document.getElementById("game-wallet").hidden = view.kind === "research";
+    document.getElementById("btn-game-rules").hidden = view.kind === "research";
+    document.getElementById("btn-game-modes").hidden = !view.game || getGameModes(view.game).length < 2;
+    container.scrollTop = 0;
+    window.scrollTo(0, 0);
+    if (focus) title.focus({ preventScroll: true });
+
+    if (view.kind === "room") openPokerRoom(next === "poker-practice");
+    else if (view.kind === "table") switchTable(next.slice(6));
+    else if (view.kind === "research") openResearch();
+    else renderSolo(view, container);
+}
+
+function closeGameMenus() {
+    for (const button of document.querySelectorAll("[data-bs-toggle='dropdown'].show")) {
+        bootstrap.Dropdown.getInstance(button)?.hide();
+    }
+    bootstrap.Modal.getInstance(document.getElementById("rules-modal"))?.hide();
+}
+
+function syncFullscreen() {
+    const button = document.getElementById("btn-fullscreen");
+    const active = Boolean(document.fullscreenElement);
+    const label = tr(active ? "退出全屏" : "全屏");
+    button.querySelector("span").textContent = label;
+    button.setAttribute("aria-label", label);
+    button.setAttribute("title", label);
+    button.setAttribute("aria-pressed", String(active));
+}
+
+async function toggleFullscreen() {
+    try {
+        if (document.fullscreenElement) await document.exitFullscreen();
+        else await document.documentElement.requestFullscreen();
+    } catch {
+        showToast(tr("浏览器无法开启全屏"), "info");
+    }
+}
+
+function renderSolo(view, container) {
+    const game = view.game;
+    const renderer = gameRenderers[game.id];
+    if (!renderer) {
+        container.append(el("div", { class: "game-panel text-danger",
+            text: tr`缺少前端渲染器：${game.id}（请在 static/js/games.js 注册）` }));
+        return;
+    }
+    renderer({ game, variantId: view.variant?.id, container, Api, refreshStats, showToast, el });
+}
+
+function gameDialog(id, title, ...content) {
+    const label = el("h2", { id, text: title });
+    const dialog = el("dialog", { class: "game-dialog", "aria-labelledby": id },
+        el("header", { class: "game-dialog-header" }, label,
+            el("button", { type: "button", class: "btn-close", "aria-label": tr("关闭"), onClick: () => dialog.close() })),
+        ...content);
+    return dialog;
+}
+
+function addGameTool(button) {
+    document.getElementById("game-tools").append(button);
+}
+
+function openGameDialog(dialog) {
+    const options = document.querySelector("#game-shell [data-bs-toggle='dropdown']");
+    if (options) {
+        bootstrap.Dropdown.getInstance(options)?.hide();
+        options.focus();
+    }
+    dialog.showModal();
+}
+
+async function refreshResumableGames() {
+    const request = ++resumeRequest;
+    try {
+        const result = await Api.get("/api/active-games");
+        if (request !== resumeRequest || currentGid || !result.ok) return;
+        const list = document.getElementById("resume-list");
+        const views = result.views.map((id) => gameViews.get(id)).filter(Boolean);
+        list.replaceChildren(...views.map((view) => el("button", {
+            type: "button", class: "mode-option", "data-gid": view.id, onClick: () => navigateView(view.id),
+        }, el("span", { text: view.title }), el("span", { "aria-hidden": "true", text: "→" }))));
+        document.getElementById("resume-area").hidden = views.length === 0;
+    } catch {
+        // The game cards remain available if the active-game summary cannot be loaded.
+    }
+}
+
+function openViewRules(view) {
+    if (view.kind === "room") {
+        openRules({ name: view.title, rules: [[tr("玩牌流程"), [
+            tr("每人两张底牌，最多发五张公共牌。翻牌前、翻牌、转牌、河牌各有一轮行动。"),
+            tr("有下注时可跟注、加注或弃牌。无人下注时也可过牌。"),
+            tr("摊牌以最强五张牌比较，平手均分可争底池。全下时可能形成边池。"),
+        ]]] });
+        return;
+    }
+    const { game, variant } = view;
+    if (!variant) return openRules(game, view.title);
+    const [payoutTitle, [, tieRule]] = game.rules.at(-1);
+    openRules({ ...game, payouts: variant.payouts, rules: [...game.rules.slice(0, -1), [payoutTitle, [variant.note, tieRule]]] }, view.title);
 }
 
 // ---------- 游戏规则弹窗 ----------
-function openRules(game) {
+function openRules(game, heading = game.name) {
     const title = document.getElementById("rules-modal-title");
     const body = document.getElementById("rules-modal-body");
     if (!title || !body) return;
-    title.textContent = tr`📖 ${emojiof(game.id)} ${game.name} · 规则`;
+    title.textContent = tr`${heading} · 游戏规则`;
     body.innerHTML = "";
 
     if (game.description) {
@@ -259,7 +419,7 @@ function openRules(game) {
         body.append(tbl);
     }
 
-    body.append(el("div", { class: "small text-secondary mt-2",
+    if (game.min_bet != null) body.append(el("div", { class: "small text-secondary mt-2",
         text: tr`下注限额：最低 ${game.min_bet ?? "--"} 积分${game.max_bet != null ? tr("，最高 ") + game.max_bet + tr(" 积分") : ""}。虚拟积分，仅学习娱乐。` }));
 
     const modalEl = document.getElementById("rules-modal");
@@ -278,14 +438,16 @@ async function refreshStats() {
     const p = data.player || {};
     document.getElementById("stat-username").textContent = p.username ?? "--";
     document.getElementById("stat-credits").textContent = Num(p.credits);
+    document.getElementById("game-credits").textContent = Num(p.credits);
     document.getElementById("stat-played").textContent = p.games_played ?? 0;
     document.getElementById("stat-winrate").textContent = p.win_rate != null ? (p.win_rate * 100).toFixed(1) + "%" : "--";
     const net = p.net ?? 0;
     const netNode = document.getElementById("stat-net");
     netNode.textContent = Num(net);
-    netNode.className = "stat-value " + (net > 0 ? "text-success" : net < 0 ? "text-danger" : "");
+    netNode.className = (net > 0 ? "text-success" : net < 0 ? "text-danger" : "");
     const badge = document.getElementById("bankrupt-badge");
-    if (badge) badge.style.display = p.bankrupt ? "inline-block" : "none";
+    if (badge) badge.hidden = !p.bankrupt;
+    if (!currentGid) refreshResumableGames();
     return p;
 }
 

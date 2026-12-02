@@ -114,23 +114,45 @@ def test_blackjack_begin_steps():
     # 发牌动画：玩家 2 张 + 庄家明牌 1 张
     assert len(steps) == 3
     assert [s["data"]["zone"] for s in steps] == ["player", "player", "dealer"]
-    assert steps[2]["data"]["hidden"] is True    # 庄家暗牌由前端占位
+    assert steps[2]["data"] == {"zone": "dealer", "card": state["dealer"]["cards"][0]}
+    assert state["dealer"] == {"cards": [steps[2]["data"]["card"], "?"], "total": None}
 
 
 def test_blackjack_settle_steps():
-    seed = _first_non_natural_seed()
-    g = Blackjack(seed=seed)
-    state = g.begin(100, {})
-    for _ in range(12):
-        if state["settled"]:
-            break
-        act = "stand" if state["player"]["total"] >= 17 else "hit"
-        state = g.action(act, {}, 5000)
+    g = Blackjack(seed=0)  # 庄家需要补牌。
+    assert not g.begin(100, {})["settled"]
+    state = g.action("stand", {})
     assert state["settled"] is True
-    steps = state.get("steps", [])
-    assert steps and steps[-1]["type"] == "result"
-    assert "won" in steps[-1]["data"]           # 结果步含结算信息
-    assert all(s["type"] in ("deal", "result") for s in steps)
+    steps = _valid_steps(state["steps"], "blackjack")
+    assert steps[0]["type"] == "reveal"
+    assert steps[0]["data"] == {"zone": "dealer", "card": state["dealer"]["cards"][1]}
+    assert [s["data"]["card"] for s in steps[1:-1]] == state["dealer"]["cards"][2:]
+    assert all(s["type"] == "deal" and s["data"]["zone"] == "dealer" for s in steps[1:-1])
+    assert steps[-1]["data"]["won"] == state["won"]
+
+
+@pytest.mark.parametrize("action, total_bet", [("hit", 100), ("double", 200)])
+def test_blackjack_bust_deals_players_new_card_before_dealer(action, total_bet):
+    g = Blackjack(seed=19)  # 玩家 17 点要牌爆牌，庄家也有一张补牌。
+    g.begin(100, {})
+    state = g.action(action, {})
+    steps = _valid_steps(state["steps"], "blackjack")
+
+    assert state["player"]["total"] > 21
+    assert state["total_bet"] == total_bet and state["amount"] == 0
+    assert [s["type"] for s in steps] == ["deal", "reveal", "deal", "result"]
+    assert steps[0]["data"] == {"zone": "player", "card": state["player"]["cards"][-1]}
+    assert steps[1]["data"] == {"zone": "dealer", "card": state["dealer"]["cards"][1]}
+    assert steps[2]["data"] == {"zone": "dealer", "card": state["dealer"]["cards"][2]}
+
+
+def test_blackjack_natural_animates_both_initial_hands():
+    state = Blackjack(seed=11).begin(100, {})
+    assert state["settled"] and state["player"]["blackjack"]
+    steps = _valid_steps(state["steps"], "blackjack")
+    for zone in ("player", "dealer"):
+        deals = [s["data"]["card"] for s in steps if s["type"] == "deal" and s["data"]["zone"] == zone]
+        assert deals == state[zone]["cards"]
 
 
 # ---------------------------------------------------------------------------

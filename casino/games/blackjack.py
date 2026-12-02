@@ -71,9 +71,8 @@ class Blackjack(BaseGame):
 
         # 玩家天然黑杰克：直接结算（3:2），除非庄家也是黑杰克 -> 平局
         if is_blackjack(player_hand):
-            sess["player_hand"] = player_hand
             self.session = sess
-            return self._settle("玩家发到天然 Blackjack！")
+            return self._settle(player_hand, opening=True)
 
         # 其余情况进入正常对局
         self.session = sess
@@ -83,7 +82,7 @@ class Blackjack(BaseGame):
             GameStep(i, "deal", {"zone": "player", "card": str(c)}).to_dict()
             for i, c in enumerate(player_hand)
         ] + [
-            GameStep(2, "deal", {"zone": "dealer", "card": str(dealer_hand[0]), "hidden": True}).to_dict()
+            GameStep(2, "deal", {"zone": "dealer", "card": str(dealer_hand[0])}).to_dict()
         ]
         return state
 
@@ -109,13 +108,13 @@ class Blackjack(BaseGame):
             self.session["player_hand"].append(card)
             self.session["events"].append(f"要牌：{card}")
             if blackjack_value(self.session["player_hand"]) > 21:
-                return self._settle("爆牌！")
+                return self._settle((card,))
             state = self._state("继续：要牌 / 停牌 ？")
             state["steps"] = [GameStep(0, "deal", {"zone": "player", "card": str(card)}).to_dict()]
             return state
 
         if act == "stand":
-            return self._settle("停牌。")
+            return self._settle()
 
         if act == "double":
             if len(self.session["player_hand"]) != 2:
@@ -127,7 +126,7 @@ class Blackjack(BaseGame):
             card = self.session["deck"].draw(1)[0]
             self.session["player_hand"].append(card)
             self.session["events"].append(f"要牌：{card}")
-            return self._settle("双倍下注并要牌完毕。")
+            return self._settle((card,))
 
         raise GameError("无效动作：仅支持 hit / stand / double")
 
@@ -157,7 +156,7 @@ class Blackjack(BaseGame):
             sess["dealer_hand"].append(card)
             sess["events"].append(f"庄家要牌：{card}")
 
-    def _settle(self, reason: str) -> dict:
+    def _settle(self, player_deals=(), *, opening: bool = False) -> dict:
         """结算当前 session，清空对局并返回完整结果 dict。"""
         sess = self.session
         if sess is None:
@@ -190,20 +189,24 @@ class Blackjack(BaseGame):
         sess["status"] = "settled"
         result = self._state(desc, settled=True, won=won, amount=amount)
         self.session = None
-        # 结算动画：逐张翻开庄家（含暗牌与补的牌），最后展示结果横幅。
-        # 注意：结果步的 data 剔除 "steps"，避免浅拷贝共享列表造成 JSON 循环引用。
-        result["steps"] = []
-        for idx, c in enumerate(result["dealer"]["cards"]):
-            result["steps"].append(
-                GameStep(idx, "deal", {"zone": "dealer", "card": c, "hidden": False}).to_dict())
-        final_payload = {k: v for k, v in result.items() if k != "steps"}
-        result["steps"].append(GameStep(len(result["steps"]), "result", final_payload).to_dict())
+        # 先发玩家的新牌。已有明牌留在桌上，暗牌原地翻开，庄家补牌再逐张发出。
+        steps = [
+            GameStep(index, "deal", {"zone": "player", "card": str(card)}).to_dict()
+            for index, card in enumerate(player_deals)
+        ]
+        for index, card in enumerate(result["dealer"]["cards"]):
+            if index == 0 and not opening:
+                continue
+            step_type = "reveal" if index == 1 and not opening else "deal"
+            steps.append(GameStep(len(steps), step_type, {"zone": "dealer", "card": card}).to_dict())
+        steps.append(GameStep(len(steps), "result", result.copy()).to_dict())
+        result["steps"] = steps
         return result
 
     def _state(self, message, won=False, amount=0, settled=False) -> dict:
         sess = self.session
         p_total = blackjack_value(sess["player_hand"])
-        d_total = blackjack_value(sess["dealer_hand"])
+        dealer_hand = sess["dealer_hand"]
         return {
             "settled": settled,
             "won": won,
@@ -218,8 +221,8 @@ class Blackjack(BaseGame):
                 "blackjack": is_blackjack(sess["player_hand"]),
             },
             "dealer": {
-                "cards": [str(c) for c in sess["dealer_hand"]],
-                "total": d_total,
+                "cards": [str(c) for c in dealer_hand] if settled else [str(dealer_hand[0]), "?"],
+                "total": blackjack_value(dealer_hand) if settled else None,
             },
             "can_double": (not settled) and len(sess["player_hand"]) == 2 and not sess["doubled"],
         }

@@ -90,15 +90,15 @@ def drop_user_games(username: str):
             del _pool[key]
 
 
-def has_active_games(username: str) -> bool:
-    """该玩家是否有未结算的多步对局（管理员面板用；不会创建新实例）。"""
+def active_game_ids(username: str) -> list[str]:
+    """List the player's unsettled multi-step games without creating instances."""
     with _pool_lock:
-        instances = [inst for (user, _gid), inst in _pool.items() if user == username]
-    for inst in instances:
-        getter = getattr(inst, "current_state", None)
-        if getter is not None and getter().get("active"):
-            return True
-    return False
+        instances = [(gid, inst) for (user, gid), inst in _pool.items() if user == username]
+    return [gid for gid, inst in instances if inst.multi_step and inst.current_state().get("active")]
+
+
+def has_active_games(username: str) -> bool:
+    return bool(active_game_ids(username))
 
 
 def reset_pool_for_testing():
