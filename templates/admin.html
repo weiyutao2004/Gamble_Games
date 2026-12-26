@@ -1,23 +1,26 @@
+{% from "_brand.html" import brand, icon %}
 <!doctype html>
 <html lang="{{ ui_lang }}" data-bs-theme="dark">
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>{{ _("🛠️ 管理面板 · 赌场游戏模拟器") }}</title>
+    <title>{{ _("管理面板 · 赌场游戏模拟器") }}</title>
     <link href="{{ url_for('static', filename='vendor/bootstrap/css/bootstrap.min.css') }}" rel="stylesheet">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}?v=5">
+    <link rel="icon" href="{{ url_for('static', filename='images/aurum.svg') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/club.css') }}?v=1">
 </head>
-<body>
+<body class="admin-page">
 
 <nav class="navbar casino-navbar admin-navbar">
     <div class="container-fluid">
-        <span class="navbar-brand fw-bold">{{ _("🛠️ 管理面板") }} <small class="text-secondary">{{ _("(仅学习娱乐，无真实金钱)") }}</small></span>
+        <a href="/" class="admin-brand">{{ brand() }}</a><span class="navbar-brand fw-bold">{{ _("管理面板") }} <small class="text-secondary">{{ _("(仅学习娱乐，无真实金钱)") }}</small></span>
         <div class="admin-nav-actions">
             <span class="text-secondary small">{{ _("管理员：") }}<span class="text-info fw-bold" id="admin-name">--</span></span>
             <a class="btn btn-sm btn-outline-light language-switch" id="language-switch" href="?lang={{ language_target }}" lang="{{ language_target }}">{{ language_label }}</a>
-            <a class="btn btn-sm btn-outline-warning" href="/">{{ _("🎰 返回大厅") }}</a>
-            <button class="btn btn-sm btn-outline-secondary" id="btn-refresh">{{ _("🔄 刷新") }}</button>
-            <button class="btn btn-sm btn-outline-danger" id="btn-logout">{{ _("🚪 登出") }}</button>
+            <a class="btn btn-sm btn-outline-warning" href="/">{{ _("返回大厅") }}</a>
+            <button class="btn btn-sm btn-outline-secondary" id="btn-refresh">{{ _("刷新") }}</button>
+            <button class="btn btn-sm btn-outline-danger" id="btn-logout">{{ _("登出") }}</button>
         </div>
     </div>
 </nav>
@@ -31,13 +34,13 @@
 
     <div class="card edge-card">
         <div class="card-header admin-accounts-heading">
-            <span class="fw-bold">{{ _("👥 账号与存档") }}</span>
+            <span class="fw-bold">{{ _("账号与存档") }}</span>
             <span class="small text-secondary" id="users-hint">
                 {{ _("注资（仅超级管理员 / 赌场开设者）：从赌场账户支出积分给玩家，") }}<strong>{{ _("必须归还") }}</strong>{{ _("（玩家在借贷弹窗归还）。 重置=积分统计归零并清空借款、注资与进行中对局；普通管理员没有注资权限。") }}
             </span>
         </div>
         <div class="card-body">
-            <div class="table-responsive" tabindex="0" role="region" aria-label="{{ _('👥 账号与存档') }}">
+            <div class="table-responsive" tabindex="0" role="region" aria-label="{{ _('账号与存档') }}">
                 <table class="table table-sm table-striped align-middle mb-0" id="users-table" style="white-space:nowrap;">
                     <thead>
                         <tr>
@@ -72,7 +75,7 @@
 <div class="toast-container position-fixed top-0 end-0 p-3" id="toast-area"></div>
 <div id="fatal-bar" class="alert alert-danger m-3 py-2" style="display:none"></div>
 
-{% if ui_lang == "en" %}<script src="{{ url_for('english_script', v=4) }}"></script>{% endif %}
+{% if ui_lang == "en" %}<script src="{{ url_for('english_script', v=17) }}"></script>{% endif %}
 <script src="{{ url_for('static', filename='js/locale.js') }}?v=1"></script>
 <script src="{{ url_for('static', filename='vendor/bootstrap/js/bootstrap.bundle.min.js') }}"></script>
 <script src="{{ url_for('static', filename='js/admin.js') }}?v=11"></script>

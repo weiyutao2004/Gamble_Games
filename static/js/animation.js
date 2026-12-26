@@ -12,6 +12,7 @@
    ============================================================ */
 
 function sleep(ms) {
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return Promise.resolve();
     return new Promise((res) => setTimeout(res, ms));
 }
 
@@ -22,8 +23,15 @@ function dealCardInto(zoneEl, card, hidden = false) {
         class: "p-card deal-in" + (red ? " red" : "") + (hidden ? " hidden" : ""),
         text: card,
     });
+    if (!hidden) paintCard(p, card);
     zoneEl.appendChild(p);
     return p;
+}
+
+function paintCard(node, card) {
+    // Keep the complete value in the DOM for screen readers and hand comparisons.
+    node.textContent = card;
+    node.dataset.rank = card.slice(0, -1);
 }
 
 // 翻牌：把代表暗牌的占位元素替换为真实牌面元素
@@ -32,7 +40,7 @@ function revealFromBack(zoneEl, card) {
     if (hiddenCards.length) {
         const target = hiddenCards[0];
         target.className = "p-card flip-in" + (/[♥♦]/.test(card) ? " red" : "");
-        target.textContent = card;
+        paintCard(target, card);
         return target;
     }
     return dealCardInto(zoneEl, card);
@@ -40,12 +48,15 @@ function revealFromBack(zoneEl, card) {
 
 // 骰盅：返回一个不断晃动的骰盅元素（用于 shake 步骤）
 function shakeCup() {
-    return el("div", { class: "dice-cup shake", text: "🎲" });
+    return el("div", { class: "dice-cup shake", "aria-hidden": "true" });
 }
 
 // 骰子槽：把 symbol（⚀..⚅）放进指定槽位
 function diceInto(slotEl, symbol) {
     slotEl.textContent = symbol;
+    if (slotEl.parentElement?.firstElementChild === slotEl) {
+        slotEl.closest(".game-stage")?.querySelector(".dice-cup")?.classList.remove("shake");
+    }
     slotEl.classList.remove("die-placeholder", "rolling");
     slotEl.classList.add("roll-in");
     return slotEl;
@@ -55,7 +66,7 @@ function diceInto(slotEl, symbol) {
 function slotReel(colEl, symbols, spinning = false) {
     colEl.innerHTML = "";
     for (const s of symbols) {
-        const cell = el("div", { class: "slot-cell" + (spinning ? " reeling" : " reel-stop"), text: s });
+        const cell = el("div", { class: "slot-cell" + (spinning ? " reeling" : ""), "data-symbol": s, text: s });
         colEl.appendChild(cell);
     }
     return colEl;

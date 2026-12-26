@@ -274,19 +274,29 @@ gameRenderers.slots = (ctl) => {
     const frame = el("div", { class: "slot-frame" }, ...ctl.reelCols);
     ctl.processArea.innerHTML = "";
     ctl.processArea.append(frame);
+    const idle = [["🍒", "🔔", "🍋"], ["🍀", "7", "💎"], ["🍉", "🍒", "BAR"]];
+    const resetReels = () => ctl.reelCols.forEach((col, index) => slotReel(col, idle[index]));
+    resetReels();
 
     ctl.stepHandlers = {
         reel: (c, d) => slotReel(c.reelCols[d.reel], d.symbols, true),
     };
-    ctl.resetZones = () => { ctl.reelCols.forEach((col) => (col.innerHTML = "")); };
+    ctl.resetZones = resetReels;
     ctl.renderFinal = (c, box, final) => {
         const d = final.details;
         if (d.wins && d.wins.length) {
+            // Lines 0–2 are rows, 3 and 4 are the two diagonals.
+            for (const win of d.wins) {
+                ctl.reelCols.forEach((col, i) => {
+                    const row = win.line === 3 ? i : win.line === 4 ? 2 - i : win.line;
+                    col.children[row].classList.add("winning-symbol");
+                });
+            }
             box.append(el("div", { class: "slot-wins", text: d.wins.map((w) => tr`${w.name} ${w.symbol}×3（+${w.multiplier}倍）`).join("，") }));
         }
     };
 
-    setPlayButton(ctl, tr("🎰 转动！"), () => ({}));
+    setPlayButton(ctl, tr("转动"), () => ({}));
 };
 
 /* ============ 扑克·梭哈（默认单步结果，仍统一走 steps 流程） ============ */
@@ -311,7 +321,7 @@ gameRenderers.poker = (ctl) => {
         box.append(el("div", { class: "mini-row", text: tr("庄家：") + d.dealer_cards.join(" ") + `  ->  【${d.dealer_hand_name}】` }));
     };
 
-    setPlayButton(ctl, tr("🃏 发牌比大小"), () => ({}));
+    setPlayButton(ctl, tr("发牌比大小"), () => ({}));
 };
 
 
@@ -365,7 +375,7 @@ gameRenderers.blackjack = (ctl) => {
         el("div", { class: "bet-row" },
             el("label", { for: "solo-bet", text: tr("下注积分") }),
             ctl.bet = el("input", { id: "solo-bet", type: "number", value: "100", min: ctl.game.min_bet, step: "10" }),
-            ctl.dealBtn = el("button", { class: "btn btn-warning", text: tr("🃏 发牌"), onClick: doDeal })));
+            ctl.dealBtn = el("button", { class: "btn btn-warning", text: tr("发牌"), onClick: doDeal })));
 
     // 过程区：庄/闲两个牌区（元素只建一次，内容和暗牌由 renderState 维护）
     ctl.dealerZone = el("div", { class: "cards min-height" });
@@ -625,7 +635,7 @@ gameRenderers.holdem = (ctl) => {
             ctl.bet = el("input", { id: "solo-bet", type: "number", value: "100", min: ctl.game.min_bet, step: "10" }),
             el("label", { for: "solo-trips", text: tr("三条边注") }),
             ctl.trips = el("input", { id: "solo-trips", type: "number", value: "0", min: "0", step: "10", style: "max-width:110px" }),
-            ctl.dealBtn = el("button", { class: "btn btn-warning ms-2", text: tr("🃏 发牌"), onClick: doDeal })),
+            ctl.dealBtn = el("button", { class: "btn btn-warning ms-2", text: tr("发牌"), onClick: doDeal })),
         ctl.betHint = el("div", { class: "small text-secondary mt-1" }));
 
     updateHint();
@@ -637,6 +647,10 @@ gameRenderers.holdem = (ctl) => {
     ctl.playerZone = el("div", { class: "cards min-height holdem-player-cards" });
     const [dealerHeading, boardHeading, playerHeading] = mountSoloCardTable(ctl, panel,
         [[tr("庄家"), ctl.dealerZone], [tr("公共牌"), ctl.boardZone], [tr("你的底牌"), ctl.playerZone]], renderState, hints.panel);
+
+    // Keep the five empty positions outside the zone that the deal animation updates.
+    ctl.boardZone.after(el("div", { class: "empty-board cards", "aria-hidden": "true" },
+        ...Array.from({ length: 5 }, () => el("span", { class: "poker-board-slot" }))));
 
     ctl.stepHandlers = {
         deal: (c, d) => {

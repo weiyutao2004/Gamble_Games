@@ -264,6 +264,67 @@ vm.runInContext(`
     refreshStats = async () => { await Api.get("/api/stats"); return {}; };
 `, tCtx);
 
+// ---------------- 大厅：分类、收藏、最近游玩与精选入口 ----------------
+const library = new Map();
+function openLibrary(username) {
+    const doc = makeDocument();
+    const filters = ["all", "cards", "table", "favorites", "recent"].map(key => {
+        const button = makeNode("button");
+        button.setAttribute("data-filter", key);
+        return button;
+    });
+    doc.getElementById("favorite-icon").content = { cloneNode: () => makeNode("svg") };
+    doc.querySelectorAll = sel => sel === "[data-filter]" ? filters : [];
+    doc.querySelector = sel => filters.find(button => sel === `[data-filter="${button.dataset.filter}"]`);
+    const ctx = vm.createContext({
+        ...tSandbox, document: doc,
+        localStorage: { getItem: key => library.get(key), setItem: (key, val) => library.set(key, val) },
+    });
+    vm.runInContext(LOCALE_JS, ctx);
+    vm.runInContext(fs.readFileSync(MAIN_JS, "utf8"), ctx);
+    const visit = vm.runInContext(`
+        GAMES = ${JSON.stringify(GAMES_STUB)};
+        buildLobby();
+        setupCollection(${JSON.stringify(username)});
+        setupShowcase();
+        recordVisit;
+    `, ctx);
+    const menu = doc.getElementById("game-menu");
+    return {
+        visit, doc,
+        visible: () => menu.children.filter(item => !item.hidden).map(item => item.dataset.game),
+        select: key => filters.find(btn => btn.dataset.filter === key).listeners.click[0](),
+        star: id => menu.children.find(item => item.dataset.game === id).querySelector(".favorite").listeners.click[0](),
+    };
+}
+const lobby = openLibrary("alice");
+lobby.select("cards");
+assert.deepEqual(lobby.visible(), ["holdem"]);
+lobby.select("table");
+assert.deepEqual(lobby.visible(), ["baccarat", "roulette", "sicbo"]);
+lobby.star("roulette");
+lobby.visit("roulette");
+lobby.visit("holdem");
+lobby.visit("roulette");
+const restored = openLibrary("alice");
+restored.select("recent");
+assert.deepEqual(restored.visible(), ["roulette", "holdem"]);
+restored.select("favorites");
+assert.deepEqual(restored.visible(), ["roulette"]);
+const otherLibrary = openLibrary("bob");
+otherLibrary.select("favorites");
+assert.deepEqual(otherLibrary.visible(), []);
+otherLibrary.select("recent");
+assert.deepEqual(otherLibrary.visible(), []);
+restored.star("roulette");
+assert.deepEqual(restored.visible(), []);
+assert.equal(restored.doc.getElementById("filter-empty").hidden, false);
+lobby.doc.getElementById("featured-prev").listeners.click[0]();
+assert.equal(lobby.doc.getElementById("featured-title").textContent, "轮盘");
+lobby.doc.getElementById("featured-next").listeners.click[0]();
+assert.equal(lobby.doc.getElementById("featured-title").textContent, "德州扑克");
+ok("大厅分类、收藏、最近游玩按账号隔离，精选游戏切换正确");
+
 // ---------------- 2a) 开牌动画：同一局只播一次 ----------------
 const TABLE_JS = fs.readFileSync(path.join(ROOT, "static", "js", "table.js"), "utf8");
 vm.runInContext(TABLE_JS, tCtx, { filename: "static/js/table.js" });

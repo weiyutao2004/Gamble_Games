@@ -585,7 +585,8 @@ function renderRoomSeats(ctl, r, result, mainWinners, sideWinners) {
             ? renderShowdownCards(showdown, winner) : null;
         node.append(...[
             winner ? el("div", { class: "poker-seat-win-label", text: tr(winner) }) : null,
-            el("div", { class: "poker-seat-name", title: player.username, text: player.username }),
+            el("div", { class: "poker-seat-name", title: player.username, text: player.username,
+                "data-initial": Array.from(player.username)[0].toUpperCase() }),
             el("div", { class: "poker-seat-chips", text: tr`筹码 ${formatRoomChips(player.stack)}` }),
             tags.length ? el("div", { class: "poker-seat-tags", text: tags.join(" · ") }) : null,
             player.street_bet ? el("div", { class: "poker-seat-bet", text: tr`本街 ${formatRoomChips(player.street_bet)}` }) : null,

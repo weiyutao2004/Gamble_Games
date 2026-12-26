@@ -9,7 +9,7 @@
    特性：devicePixelRatio 高清适配、自动量程、网格与图例。
    ============================================================ */
 
-const CHART_COLORS = ["#4da3ff", "#ffd34d", "#7ee08f", "#ff8787", "#c792ea"];
+const CHART_COLORS = ["#6bc5af", "#e9bc76", "#8ab9fa", "#fc8e87", "#c792ea"];
 
 function _chartSetup(canvas, height, opts) {
     const dpr = window.devicePixelRatio || 1;
@@ -39,9 +39,9 @@ function _niceTicks(min, max, count) {
 
 function _frame(ctx, w, h, pad) {
     ctx.clearRect(0, 0, w, h);
-    ctx.fillStyle = "#12161d";
+    ctx.fillStyle = "#101a19";
     ctx.fillRect(0, 0, w, h);
-    ctx.strokeStyle = "#2a3140";
+    ctx.strokeStyle = "#42534c";
     ctx.strokeRect(pad.left, pad.top, w - pad.left - pad.right, h - pad.top - pad.bottom);
 }
 
@@ -66,8 +66,8 @@ function drawLineChart(canvas, labels, series, opts = {}) {
 
     // Y 网格与刻度
     ctx.font = "11px sans-serif";
-    ctx.fillStyle = "#8a93a6";
-    ctx.strokeStyle = "#232b38";
+    ctx.fillStyle = "#b4c1bc";
+    ctx.strokeStyle = "#25332d";
     for (const t of _niceTicks(ymin, ymax, 5)) {
         const y = yOf(t);
         ctx.beginPath(); ctx.moveTo(pad.left, y); ctx.lineTo(W - pad.right, y); ctx.stroke();
@@ -91,10 +91,10 @@ function drawLineChart(canvas, labels, series, opts = {}) {
     if (opts.hline && Number.isFinite(opts.hline.value)) {
         const y = yOf(opts.hline.value);
         ctx.save();
-        ctx.setLineDash([6, 4]); ctx.strokeStyle = opts.hline.color || "#ff8787";
+        ctx.setLineDash([6, 4]); ctx.strokeStyle = opts.hline.color || "#fc8e87";
         ctx.beginPath(); ctx.moveTo(pad.left, y); ctx.lineTo(W - pad.right, y); ctx.stroke();
         ctx.setLineDash([]);
-        ctx.fillStyle = opts.hline.color || "#ff8787"; ctx.textAlign = "right";
+        ctx.fillStyle = opts.hline.color || "#fc8e87"; ctx.textAlign = "right";
         ctx.fillText(opts.hline.label || "", W - pad.right - 4, y - 5);
         ctx.restore();
     }
@@ -128,7 +128,7 @@ function drawLineChart(canvas, labels, series, opts = {}) {
         lx += 16 + ctx.measureText(s.name).width + 18;
     });
     if (opts.hline && opts.hline.label) {
-        ctx.fillStyle = opts.hline.color || "#ff8787";
+        ctx.fillStyle = opts.hline.color || "#fc8e87";
         ctx.fillRect(lx, 8, 12, 4);
         ctx.fillStyle = "#cfd5e0";
         ctx.fillText(tr`理论 ${opts.hline.label}`, lx + 16, 13);
@@ -140,7 +140,7 @@ function drawBarChart(canvas, labels, values, opts = {}) {
     const { ctx, width: W } = _chartSetup(canvas, H, opts);
     const pad = { left: 60, right: 18, top: 30, bottom: 42 };
     const pw = W - pad.left - pad.right, ph = H - pad.top - pad.bottom;
-    const color = opts.color || "#4da3ff";
+    const color = opts.color || "#6bc5af";
 
     const min = Math.min(...values, 0);
     const max = Math.max(...values, 0);
@@ -154,10 +154,10 @@ function drawBarChart(canvas, labels, values, opts = {}) {
     _frame(ctx, W, H, pad);
 
     // Y 刻度
-    ctx.font = "11px sans-serif"; ctx.fillStyle = "#8a93a6";
+    ctx.font = "11px sans-serif"; ctx.fillStyle = "#b4c1bc";
     for (const t of _niceTicks(vmin, vmax, 4)) {
         const y = yOf(t);
-        ctx.strokeStyle = "#232b38";
+        ctx.strokeStyle = "#25332d";
         ctx.beginPath(); ctx.moveTo(pad.left, y); ctx.lineTo(W - pad.right, y); ctx.stroke();
         ctx.textAlign = "right";
         ctx.fillText(String(t), pad.left - 6, y + 4);
@@ -176,7 +176,7 @@ function drawBarChart(canvas, labels, values, opts = {}) {
             ctx.fillStyle = "#e8e8ea"; ctx.textAlign = "center";
             ctx.fillText(String(v), x + bw * 0.35, y + (v < 0 ? 12 : -4));
         }
-        ctx.fillStyle = "#8a93a6"; ctx.textAlign = "center";
+        ctx.fillStyle = "#b4c1bc"; ctx.textAlign = "center";
         const skip = Math.ceil(labels.length / 16);
         if (i % skip === 0) ctx.fillText(labels[i], x + bw * 0.35, H - pad.bottom + 16);
     });

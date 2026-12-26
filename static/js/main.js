@@ -99,6 +99,9 @@ async function init() {
 
         researchAccess = me.research_access === true;
         buildLobby();
+        setupCollection(me.username);
+        setupShowcase();
+        document.getElementById("account-name").textContent = me.username;
         setupGameNavigation();
         navigateView(viewFromURL(), { updateURL: false, focus: false });
         await refreshStats();
@@ -130,32 +133,134 @@ async function init() {
     }
 }
 
-const LOBBY_GAME_ORDER = ["holdem", "baccarat", "roulette", "sicbo", "blackjack", "poker", "videopoker", "slots"];
-const GAME_SUITS = {
-    holdem: "♠", baccarat: "♥", roulette: "◉", sicbo: "⚄",
-    blackjack: "♣", poker: "♠", videopoker: "♦", slots: "7",
+const CLUB_GAMES = {
+    holdem: ["Texas Hold’em", "cards"], baccarat: ["Baccarat", "table"],
+    roulette: ["Roulette", "table"], sicbo: ["Sic Bo", "table"],
+    blackjack: ["Blackjack", "cards"], poker: ["Stud Poker", "cards"],
+    videopoker: ["Video Poker", "arcade"], slots: ["Slots", "arcade"],
 };
+let recordVisit;
+
+function selectGame(game) {
+    const modes = getGameModes(game);
+    if (modes.length > 1) openModes(game);
+    else navigateView(modes[0].id);
+}
 
 function buildLobby() {
     const cards = document.getElementById("game-menu");
-    const orderedGames = [...GAMES].sort((a, b) => LOBBY_GAME_ORDER.indexOf(a.id) - LOBBY_GAME_ORDER.indexOf(b.id));
+    const order = Object.keys(CLUB_GAMES);
+    const orderedGames = [...GAMES].sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
     for (const game of orderedGames) {
         const modes = getGameModes(game);
         for (const mode of modes) gameViews.set(mode.id, { ...mode, game });
         if (game.variants?.length) gameViews.set(game.id, gameViews.get(modes[0].id));
 
         const action = modes.length > 1 ? tr("选择模式") : tr("开始游戏");
-        cards.append(el("button", { type: "button", class: "lobby-card", "data-game": game.id,
-            onClick: () => modes.length > 1 ? openModes(game) : navigateView(modes[0].id) },
-            el("span", { class: "lobby-card-art", "aria-hidden": "true" },
-                el("span", { class: "lobby-card-suit", text: GAME_SUITS[game.id] || "♠" })),
-            el("span", { class: "lobby-card-info" },
-                el("strong", { text: game.name }),
-                el("span", { class: "lobby-card-action", text: action }),
-                el("span", { class: "lobby-card-arrow", "aria-hidden": "true", text: "→" }))));
+        const subtitle = globalThis.englishMessages ? action : CLUB_GAMES[game.id]?.[0] || action;
+        cards.append(el("article", { class: "lobby-card", "data-game": game.id },
+            el("button", { type: "button", class: "card-launch", "aria-label": game.name + " · " + action,
+                onClick: () => selectGame(game) },
+                el("span", { class: "lobby-card-art", "aria-hidden": "true" }),
+                el("span", { class: "lobby-card-info" },
+                    el("strong", { text: game.name }),
+                    el("small", { text: subtitle }),
+                    el("span", { class: "lobby-card-arrow", "aria-hidden": "true", text: "→" }))),
+            el("button", { class: "favorite", type: "button", "aria-label": tr`收藏 ${game.name}` })));
     }
     gameViews.set("research", { id: "research", title: tr("概率研究"), kind: "research" });
     document.getElementById("btn-research").hidden = !researchAccess;
+}
+
+// Keep each player's shortcuts on this device. Storage may be unavailable in private mode.
+function setupCollection(username) {
+    const storageKey = "aurum.library." + username;
+    const menu = document.getElementById("game-menu");
+    const items = Array.from(menu.children);
+    const filters = document.querySelectorAll("[data-filter]");
+    const empty = document.getElementById("filter-empty");
+    let active = "all";
+    let saved;
+    try { saved = JSON.parse(localStorage.getItem(storageKey)); } catch { /* memory only */ }
+    const validIds = (ids) => Array.isArray(ids) ? ids.filter(id => Object.hasOwn(CLUB_GAMES, id)) : [];
+    const favorites = new Set(validIds(saved?.favorites));
+    let recent = validIds(saved?.recent);
+    let warned = false;
+
+    function save() {
+        try {
+            localStorage.setItem(storageKey, JSON.stringify({ favorites: [...favorites], recent }));
+        } catch {
+            if (!warned) showToast(tr("收藏和最近游玩仅在本次打开期间可用。"), "info");
+            warned = true;
+        }
+    }
+
+    function filterBy(key) {
+        active = key;
+        for (const btn of filters) btn.setAttribute("aria-pressed", String(btn.dataset.filter === key));
+        const sorted = key === "recent" ? [...items].sort((a, b) =>
+            recent.indexOf(a.dataset.game) - recent.indexOf(b.dataset.game)) : items;
+        menu.replaceChildren(...sorted);
+        for (const item of items) {
+            const id = item.dataset.game;
+            item.hidden = !(key === "all" || key === CLUB_GAMES[id]?.[1] ||
+                (key === "favorites" && favorites.has(id)) || (key === "recent" && recent.includes(id)));
+        }
+        empty.hidden = items.some(item => !item.hidden);
+        empty.textContent = key === "favorites" ? tr("点击游戏封面上的星标即可收藏。") : tr("最近游玩的游戏将显示在这里。");
+    }
+    for (const btn of filters) btn.addEventListener("click", () => {
+        const key = btn.dataset.filter;
+        filterBy(active === key ? "all" : key);
+    });
+    for (const item of items) {
+        const id = item.dataset.game;
+        const button = item.querySelector(".favorite");
+        button.append(document.getElementById("favorite-icon").content.cloneNode(true));
+        button.setAttribute("aria-pressed", String(favorites.has(id)));
+        button.addEventListener("click", () => {
+            if (favorites.has(id)) favorites.delete(id);
+            else favorites.add(id);
+            button.setAttribute("aria-pressed", String(favorites.has(id)));
+            save();
+            if (active === "favorites") {
+                filterBy(active);
+                document.querySelector('[data-filter="favorites"]').focus({ preventScroll: true });
+            }
+        });
+    }
+    document.getElementById("nav-lobby").addEventListener("click", () => {
+        filterBy("all");
+        window.scrollTo(0, 0);
+    });
+    recordVisit = id => {
+        recent = [id, ...recent.filter(other => other !== id)];
+        save();
+        if (active === "recent") filterBy(active);
+    };
+}
+
+function setupShowcase() {
+    const featured = ["holdem", "roulette", "blackjack"].map(id => GAMES.find(g => g.id === id)).filter(Boolean);
+    if (!featured.length) return;
+    const hero = document.getElementById("showcase");
+    let index = 0;
+    function show(offset) {
+        index = (index + offset + featured.length) % featured.length;
+        const game = featured[index];
+        hero.dataset.game = game.id;
+        document.getElementById("featured-title").textContent = game.name;
+        document.getElementById("featured-modes").textContent = getGameModes(game).map(m => m.name).join("   ·   ");
+        document.getElementById("featured-dots").replaceChildren(...featured.map((_, i) =>
+            el("span", { class: i === index ? "current" : "" })));
+    }
+    document.getElementById("featured-prev").addEventListener("click", () => show(-1));
+    document.getElementById("featured-next").addEventListener("click", () => show(1));
+    document.getElementById("featured-play").addEventListener("click", () => selectGame(featured[index]));
+    document.getElementById("featured-rules").addEventListener("click", () => openRules(featured[index]));
+    show(0);
+    hero.hidden = false;
 }
 
 function getGameModes(game) {
@@ -181,6 +286,7 @@ function getGameModes(game) {
 
 function openModes(game) {
     const dialog = document.getElementById("mode-dialog");
+    dialog.dataset.game = game.id;
     document.getElementById("mode-title").textContent = game.name;
     const list = document.getElementById("mode-list");
     list.replaceChildren();
@@ -223,6 +329,7 @@ function setupGameNavigation() {
     document.getElementById("btn-research").addEventListener("click", () => navigateView("research"));
     document.getElementById("btn-close-modes").addEventListener("click", () => document.getElementById("mode-dialog").close());
     document.getElementById("btn-game-modes").addEventListener("click", () => openModes(gameViews.get(currentGid).game));
+    document.getElementById("quick-rules").addEventListener("click", () => openViewRules(gameViews.get(currentGid)));
     document.getElementById("btn-game-rules").addEventListener("click", () => openViewRules(gameViews.get(currentGid)));
 }
 
@@ -274,8 +381,10 @@ function navigateView(id, { updateURL = true, focus = true } = {}) {
     const [name, ...modeNames] = view.title.split(" · ");
     title.replaceChildren(name);
     if (modeNames.length) title.append(el("span", { class: "game-view-mode", text: modeNames.join(" · ") }));
+    if (view.game) recordVisit?.(view.game.id);
     shell.dataset.kind = view.kind;
     shell.dataset.game = view.game?.id || "research";
+    document.getElementById("quick-rules").hidden = view.kind === "research";
     document.getElementById("game-wallet").hidden = view.kind === "research";
     document.getElementById("btn-game-rules").hidden = view.kind === "research";
     document.getElementById("btn-game-modes").hidden = !view.game || getGameModes(view.game).length < 2;
@@ -324,6 +433,32 @@ function renderSolo(view, container) {
         return;
     }
     renderer({ game, variantId: view.variant?.id, container, Api, refreshStats, showToast, el });
+    const stage = container.querySelector(".game-stage");
+    if (stage) stage.dataset.title = CLUB_GAMES[game.id]?.[0] || game.name;
+    const amount = container.querySelector("#solo-bet");
+    if (amount) addWagerChips(amount, game);
+}
+
+// Presets only update the visible field. Submitting a bet is always a separate action.
+function addWagerChips(input, game) {
+    const values = [10, 50, 100, 500, 1000].filter(n => n >= game.min_bet && (!game.max_bet || n <= game.max_bet));
+    if (!values.length) return;
+    const chips = values.map(value => el("button", {
+        class: "wager-chip", type: "button", text: value, "data-value": value,
+        onClick: () => {
+            if (input.disabled) return;
+            input.value = value;
+            input.dispatchEvent(new Event("input", { bubbles: true }));
+        },
+    }));
+    function sync() {
+        for (const chip of chips) {
+            chip.setAttribute("aria-pressed", String(Number(input.value) === Number(chip.dataset.value)));
+        }
+    }
+    input.addEventListener("input", sync);
+    sync();
+    input.closest(".bet-row").prepend(el("div", { class: "wager-chips" }, ...chips));
 }
 
 function gameDialog(id, title, ...content) {
@@ -480,11 +615,14 @@ async function renderLeaderboard() {
             el("th", { class: "text-end", text: tr("胜率") }),
             el("th", { class: "text-end", text: tr("净资产") }))));
         const tb = el("tbody", {});
-        const medal = { 1: "🥇", 2: "🥈", 3: "🥉" };
+        const leaders = rows.slice(0, 3);
+        box.append(el("div", { class: "podium" }, ...leaders.map(row =>
+            el("div", {}, el("small", { text: "#" + row.rank }),
+                el("strong", { text: row.username }), el("span", { text: Num(row.net) + " " + tr("积分") })))));
         for (const row of rows) {
             const injection = row.injection_outstanding || 0;
-            tb.append(el("tr", {},
-                el("td", { text: medal[row.rank] || row.rank }),
+            tb.append(el("tr", { class: row.username === document.getElementById("stat-username").textContent ? "my-rank" : "" },
+                el("td", { text: row.rank }),
                 el("td", {}, row.username,
                     injection > 0 ? el("span", { class: "badge text-bg-warning ms-1", text: tr("注资中") }) : null),
                 el("td", { class: "text-end fw-bold " + (row.net > 0 ? "text-success" : row.net < 0 ? "text-danger" : ""), text: Num(row.net) }),

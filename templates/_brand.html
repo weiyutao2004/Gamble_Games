@@ -1,0 +1,9 @@
+{% macro brand() -%}
+<span class="club-brand"><img src="{{ url_for('static', filename='images/aurum.svg') }}" width="44" height="48" alt="">
+    <span>AURUM<small>CASINO</small></span>
+</span>
+{%- endmacro %}
+
+{% macro icon(name) -%}
+<svg class="symbol" aria-hidden="true"><use href="{{ url_for('static', filename='images/icons.svg') }}#{{ name }}"></use></svg>
+{%- endmacro %}

@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg">
+  <symbol id="lobby" viewBox="0 0 24 24"><path d="M12 2 2 10v11h7v-7h6v7h7V10z"/></symbol>
+  <symbol id="trophy" viewBox="0 0 24 24"><path d="M6 3h12v5c0 9-12 9-12 0zM6 5H2q0 7 5 7m11-7h4q0 7-5 7m-5 3v4m-5 2h10m-7-2h4"/></symbol>
+  <symbol id="chart" viewBox="0 0 24 24"><path d="M3 21V11h4v10zm7 0V3h4v18zm7 0V7h4v14z"/></symbol>
+  <symbol id="wallet" viewBox="0 0 24 24"><path d="M20 10V7H5a2 2 0 0 1 0-4h13v4M3 5v13q0 2 2 2h15v-5m2-5h-6a2.5 2.5 0 0 0 0 5h6zm-5 2.5h.1"/></symbol>
+  <symbol id="coin" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="7"/><path d="m12 8-3 4 3 4 3-4z" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="cards" viewBox="0 0 24 24"><path d="m6 20-4-14 4-1M9 3h12v17H9z"/><path d="m15 8-2.5 3.5L15 15l2.5-3.5z" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="book" viewBox="0 0 24 24"><path d="M12 6Q8 3 2 5v14q6-2 10 1 4-3 10-1V5q-6-2-10 1v14"/></symbol>
+  <symbol id="star" viewBox="0 0 24 24"><path d="m12 2 3 6.5 7 1-5 5 1.25 7L12 18l-6.25 3.5L7 14.5l-5-5 7-1z"/></symbol>
+  <symbol id="recent" viewBox="0 0 24 24"><path d="M2 4v6h6M3 9a9.4 9.4 0 1 1 0 7m9-9v6l4 2"/></symbol>
+  <symbol id="arrow" viewBox="0 0 24 24"><path d="M3 12h17m-7-7 7 7-7 7"/></symbol>
+  <symbol id="next" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></symbol>
+  <symbol id="user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 7 0 0 1 16 0"/></symbol>
+  <symbol id="globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><ellipse cx="12" cy="12" rx="4.5" ry="10"/><path d="M2 12h20"/></symbol>
+  <symbol id="crown" viewBox="0 0 24 24"><path d="m2 6 6 5 4-8 4 8 6-5-3 11H5zm4 14h12"/></symbol>
+</svg>

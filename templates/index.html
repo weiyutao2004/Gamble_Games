@@ -1,3 +1,4 @@
+{% from "_brand.html" import brand, icon %}
 <!doctype html>
 <html lang="{{ ui_lang }}" data-bs-theme="dark">
 <head>
@@ -6,34 +7,37 @@
     <title>{{ _("🎰 赌场游戏模拟器（纯学习娱乐）") }}</title>
     <link href="{{ url_for('static', filename='vendor/bootstrap/css/bootstrap.min.css') }}" rel="stylesheet">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}?v=15">
-    <link rel="stylesheet" href="{{ url_for('static', filename='css/lobby.css') }}?v=5">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/lobby.css') }}?v=6">
+    <link rel="icon" href="{{ url_for('static', filename='images/aurum.svg') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/club.css') }}?v=1">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/tables.css') }}?v=1">
 </head>
-<body>
+<body class="index-page">
 
 <div id="lobby">
     <header class="lobby-topbar">
         <div class="lobby-topbar-inner">
-            <div class="lobby-brand">
-                <span class="lobby-mark" aria-hidden="true">♠</span>
-                <span>{{ _("赌场模拟器") }}</span>
-            </div>
+            {{ brand() }}
             <nav class="lobby-nav" aria-label="{{ _('大厅导航') }}">
-                <button type="button" class="lobby-nav-link" id="btn-research" hidden>{{ _("概率研究") }}</button>
-                <button type="button" class="lobby-nav-link" id="btn-leaderboard">{{ _("排行榜") }}</button>
+                <button type="button" class="lobby-nav-link" id="nav-lobby" aria-current="page">{{ icon('lobby') }}{{ _("游戏大厅") }}</button>
+                <button type="button" class="lobby-nav-link" id="btn-leaderboard">{{ icon('trophy') }}{{ _("排行榜") }}</button>
+                <button type="button" class="lobby-nav-link" id="btn-research" hidden>{{ icon('chart') }}{{ _("概率研究") }}</button>
+                <button type="button" class="lobby-nav-link" id="btn-loan">{{ icon('wallet') }}{{ _("积分借贷") }}</button>
             </nav>
             <div class="lobby-account dropdown">
-                <span class="lobby-balance">{{ _("积分") }} <strong id="stat-credits">—</strong></span>
+                <span class="lobby-balance">{{ icon('coin') }}<strong id="stat-credits">—</strong><span>{{ _("积分") }}</span></span>
                 <button type="button" class="btn lobby-account-button dropdown-toggle" data-bs-toggle="dropdown" aria-expanded="false">
+                    <span class="club-avatar">{{ icon('user') }}</span>
                     <span id="stat-username">{{ _("账户") }}</span>
                 </button>
                 <div class="dropdown-menu dropdown-menu-end lobby-account-menu">
+                    <strong id="account-name"></strong>
                     <dl class="lobby-account-stats">
                         <div><dt>{{ _("总局数") }}</dt><dd id="stat-played">0</dd></div>
                         <div><dt>{{ _("胜率") }}</dt><dd id="stat-winrate">—</dd></div>
                         <div><dt>{{ _("净收益") }}</dt><dd id="stat-net">0</dd></div>
                     </dl>
                     <hr class="dropdown-divider">
-                    <button type="button" class="dropdown-item" id="btn-loan">{{ _("借贷") }}</button>
                     <button type="button" class="dropdown-item" id="btn-admin" hidden>{{ _("管理面板") }}</button>
                     <button type="button" class="dropdown-item" id="btn-reset" hidden>{{ _("重置") }}</button>
                     <a class="dropdown-item language-switch" href="?lang={{ language_target }}" lang="{{ language_target }}">{{ language_label }}</a>
@@ -43,16 +47,44 @@
         </div>
     </header>
     <main class="lobby-content">
-        <header class="lobby-heading">
-            <h1 id="lobby-title" tabindex="-1">{{ _("游戏大厅") }}</h1>
-            <p>{{ _("所有游戏均使用虚拟积分。") }}</p>
-            <span id="bankrupt-badge" class="badge text-bg-danger" hidden>{{ _("⚠️ 已破产") }}</span>
-        </header>
+        <section class="showcase" id="showcase" aria-label="{{ _('精选游戏') }}" hidden>
+            <div class="showcase-art" aria-hidden="true"></div>
+            <div class="showcase-copy">
+                <span class="showcase-label">{{ icon('crown') }} {{ _("精选游戏") }}</span>
+                <h2 id="featured-title" aria-live="polite"></h2>
+                <p id="featured-modes"></p>
+                <div class="showcase-actions">
+                    <button type="button" class="btn btn-warning" id="featured-play">{{ _("进入游戏") }} {{ icon('arrow') }}</button>
+                    <button type="button" class="btn" id="featured-rules">{{ icon('book') }} {{ _("游戏规则") }}</button>
+                </div>
+            </div>
+            <div class="showcase-controls">
+                <button type="button" id="featured-prev" aria-label="{{ _('上一款') }}">{{ icon('next') }}</button>
+                <div id="featured-dots" aria-hidden="true"></div>
+                <button type="button" id="featured-next" aria-label="{{ _('下一款') }}">{{ icon('next') }}</button>
+            </div>
+        </section>
+        <span id="bankrupt-badge" class="badge text-bg-danger" hidden>{{ _("⚠️ 已破产") }}</span>
         <section id="resume-area" class="lobby-resume" aria-labelledby="resume-title" hidden>
             <h2 id="resume-title">{{ _("继续牌局") }}</h2>
             <div id="resume-list"></div>
         </section>
+        <header class="lobby-heading">
+            <h1 id="lobby-title" tabindex="-1">{{ icon('cards') }} {{ _("游戏大厅") }}</h1>
+            <div class="club-filters" role="group" aria-label="{{ _('游戏分类') }}">
+                {% for key, label in [('all','全部'), ('cards','棋牌'), ('table','桌面'), ('arcade','休闲')] %}
+                <button type="button" data-filter="{{ key }}" aria-pressed="{{ 'true' if key == 'all' else 'false' }}">{{ _(label) }}</button>
+                {% endfor %}
+            </div>
+            <div class="personal-filters">
+                <button type="button" data-filter="favorites" aria-pressed="false">{{ icon('star') }}{{ _("我的收藏") }}</button>
+                <button type="button" data-filter="recent" aria-pressed="false">{{ icon('recent') }}{{ _("最近游玩") }}</button>
+            </div>
+        </header>
+        <template id="favorite-icon">{{ icon('star') }}</template>
         <section class="lobby-cards" id="game-menu" aria-label="{{ _('选择游戏') }}"></section>
+        <p class="club-empty" id="filter-empty" role="status" hidden></p>
+        <footer class="lobby-footer">{{ _("所有游戏均使用虚拟积分。") }}</footer>
     </main>
 </div>
 
@@ -63,7 +95,8 @@
         </button>
         <h1 id="game-view-title" tabindex="-1"></h1>
         <div class="game-toolbar-actions">
-            <span class="lobby-balance" id="game-wallet">{{ _("积分") }} <strong id="game-credits">—</strong></span>
+            <span class="lobby-balance" id="game-wallet">{{ icon("coin") }}<span>{{ _("积分") }}</span> <strong id="game-credits">—</strong></span>
+            <button class="btn game-toolbar-button" type="button" id="quick-rules" aria-label="{{ _('游戏规则') }}">{{ icon('book') }} <span>{{ _("游戏规则") }}</span></button>
             <button class="btn game-toolbar-button" type="button" id="btn-fullscreen" hidden>
                 <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">
                     <path class="fullscreen-enter" d="M9 4H4v5m11-5h5v5m0 6v5h-5m-11-5v5h5"/>
@@ -102,7 +135,7 @@
     <div class="modal-dialog">
         <div class="modal-content">
             <div class="modal-header">
-                <h5 class="modal-title">{{ _("🏦 虚拟借贷（仅学习娱乐）") }}</h5>
+                <h5 class="modal-title">{{ _("虚拟借贷（仅学习娱乐）") }}</h5>
                 <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="{{ _('关闭') }}"></button>
             </div>
             <div class="modal-body">
@@ -122,7 +155,7 @@
                     <input type="number" class="form-control" id="loan-repay-amount" value="" min="1" placeholder="{{ _('留空则全额偿还') }}">
                 </div>
                 <hr class="my-3">
-                <div class="small fw-semibold text-warning mb-1">{{ _("💸 赌场注资（须归还）") }}</div>
+                <div class="small fw-semibold text-warning mb-1">{{ _("赌场注资（须归还）") }}</div>
                 <div class="small text-secondary mb-1" id="injection-summary">{{ _("加载中……") }}</div>
                 <div class="input-group input-group-sm">
                     <span class="input-group-text">{{ _("归还") }}</span>
@@ -164,7 +197,7 @@
     <div class="modal-dialog modal-lg modal-dialog-scrollable">
         <div class="modal-content">
             <div class="modal-header">
-                <h5 class="modal-title">{{ _("🏆 全服排行榜") }}</h5>
+                <h5 class="modal-title">{{ _("全服排行榜") }}</h5>
                 <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="{{ _('关闭') }}"></button>
             </div>
             <div class="modal-body" id="leaderboard-body">
@@ -178,16 +211,16 @@
     </div>
 </div>
 
-{% if ui_lang == "en" %}<script src="{{ url_for('english_script', v=15) }}"></script>{% endif %}
+{% if ui_lang == "en" %}<script src="{{ url_for('english_script', v=17) }}"></script>{% endif %}
 <script src="{{ url_for('static', filename='js/locale.js') }}?v=1"></script>
 <script src="{{ url_for('static', filename='vendor/bootstrap/js/bootstrap.bundle.min.js') }}"></script>
-<script src="{{ url_for('static', filename='js/animation.js') }}?v=2"></script>
-<script src="{{ url_for('static', filename='js/main.js') }}?v=14"></script>
+<script src="{{ url_for('static', filename='js/animation.js') }}?v=3"></script>
+<script src="{{ url_for('static', filename='js/main.js') }}?v=15"></script>
 <script src="{{ url_for('static', filename='js/holdem-hints.js') }}?v=1"></script>
-<script src="{{ url_for('static', filename='js/games.js') }}?v=17"></script>
+<script src="{{ url_for('static', filename='js/games.js') }}?v=18"></script>
 <script src="{{ url_for('static', filename='js/table.js') }}?v=12"></script>
-<script src="{{ url_for('static', filename='js/room.js') }}?v=20"></script>
-<script src="{{ url_for('static', filename='js/charts.js') }}?v=3"></script>
+<script src="{{ url_for('static', filename='js/room.js') }}?v=21"></script>
+<script src="{{ url_for('static', filename='js/charts.js') }}?v=4"></script>
 <script src="{{ url_for('static', filename='js/research-experiments.js') }}?v=2"></script>
 <script src="{{ url_for('static', filename='js/research-games.js') }}?v=2"></script>
 <script src="{{ url_for('static', filename='js/research.js') }}?v=14"></script>
